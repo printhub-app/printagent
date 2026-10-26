@@ -90,6 +90,12 @@ func parseValue(oid, raw string) (PDU, bool) {
 	}
 	typ, val, found := strings.Cut(raw, ": ")
 	if !found {
+		// snmpwalk -Ot prints time ticks as a bare number.
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			p.Kind = KindInt
+			p.Int = n
+			return p, true
+		}
 		typ, val = strings.TrimSuffix(raw, ":"), ""
 	}
 	switch typ {
