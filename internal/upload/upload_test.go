@@ -1,0 +1,152 @@
+package upload
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"printagent/internal/printer"
+)
+
+func TestEndpoint(t *testing.T) {
+	ok := map[string]string{
+		"https://printhub.example.com":              "https://printhub.example.com/api/agent/v1/readings",
+		"https://example.com/printhub/":             "https://example.com/printhub/api/agent/v1/readings",
+		"https://example.com/api/agent/v1/readings": "https://example.com/api/agent/v1/readings",
+		"http://127.0.0.1:8787":                     "http://127.0.0.1:8787/api/agent/v1/readings",
+		"http://localhost:8787?x=1":                 "http://localhost:8787/api/agent/v1/readings",
+	}
+	for in, want := range ok {
+		if got, err := Endpoint(in, false); err != nil || got != want {
+			t.Errorf("Endpoint(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"http://192.168.1.10:8787", "ftp://example.com", "example.com", ""} {
+		if _, err := Endpoint(in, false); err == nil {
+			t.Errorf("Endpoint(%q) should be refused", in)
+		}
+	}
+	if _, err := Endpoint("http://192.168.1.10:8787", true); err != nil {
+		t.Errorf("-allow-http should accept a test server: %v", err)
+	}
+}
+
+type fakePlatform struct {
+	mu       sync.Mutex
+	statuses []int // replies to give, in order; 200 once exhausted
+	bodies   []payload
+	headers  []http.Header
+}
+
+func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.headers = append(f.headers, r.Header.Clone())
+	var p payload
+	_ = json.NewDecoder(r.Body).Decode(&p)
+	status := http.StatusOK
+	if len(f.statuses) > 0 {
+		status, f.statuses = f.statuses[0], f.statuses[1:]
+	}
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":{"message":"Refusé pour le test."}}`))
+		return
+	}
+	f.bodies = append(f.bodies, p)
+	// The second reading of each batch is refused, to check how indexes are mapped back.
+	rejected := []ItemError{}
+	if len(p.Readings) > 1 {
+		rejected = append(rejected, ItemError{Index: 1, Message: "collectedAt : date dans le futur"})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"received": len(p.Readings), "accepted": len(p.Readings) - len(rejected), "rejected": len(rejected), "errors": rejected,
+	})
+}
+
+func readings(n int) []printer.Reading {
+	out := make([]printer.Reading, n)
+	for i := range out {
+		out[i] = printer.Reading{Address: "10.0.0." + string(rune('1'+i)), Reachable: true, Counters: []printer.Counter{}, Supplies: []printer.Supply{}}
+	}
+	return out
+}
+
+func config(t *testing.T, platform *fakePlatform) (Config, *[]time.Duration) {
+	t.Helper()
+	srv := httptest.NewServer(platform)
+	t.Cleanup(srv.Close)
+	waits := &[]time.Duration{}
+	return Config{
+		Endpoint:  srv.URL + endpointPath,
+		Token:     "pha_test_token",
+		Version:   "0.2.0-test",
+		BatchSize: 2,
+		Retries:   2,
+		Sleep:     func(_ context.Context, d time.Duration) error { *waits = append(*waits, d); return nil },
+	}, waits
+}
+
+func TestSendInBatches(t *testing.T) {
+	platform := &fakePlatform{}
+	cfg, _ := config(t, platform)
+	res, err := Send(context.Background(), cfg, readings(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(platform.bodies) != 3 || res.Sent != 5 || res.Accepted != 3 || res.Rejected != 2 {
+		t.Fatalf("batches=%d result=%+v", len(platform.bodies), res)
+	}
+	if res.Errors[0].Index != 1 || res.Errors[1].Index != 3 {
+		t.Errorf("refused readings should keep their index in the whole list: %+v", res.Errors)
+	}
+	h := platform.headers[0]
+	if h.Get("Authorization") != "Bearer pha_test_token" || !strings.HasPrefix(h.Get("User-Agent"), "printagent/0.2.0-test (") {
+		t.Errorf("headers = %v", h)
+	}
+	if platform.bodies[0].Agent.Version != "0.2.0-test" || platform.bodies[0].Agent.OS == "" {
+		t.Errorf("agent info = %+v", platform.bodies[0].Agent)
+	}
+}
+
+func TestRetriesWhenThePlatformIsDown(t *testing.T) {
+	platform := &fakePlatform{statuses: []int{http.StatusServiceUnavailable, http.StatusTooManyRequests}}
+	cfg, waits := config(t, platform)
+	res, err := Send(context.Background(), cfg, readings(1))
+	if err != nil || res.Accepted != 1 {
+		t.Fatalf("result=%+v err=%v", res, err)
+	}
+	if len(*waits) != 2 || (*waits)[0] != 2*time.Second || (*waits)[1] != 4*time.Second {
+		t.Errorf("waits = %v", *waits)
+	}
+
+	platform = &fakePlatform{statuses: []int{500, 500, 500, 500}}
+	cfg, _ = config(t, platform)
+	if _, err := Send(context.Background(), cfg, readings(1)); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("should give up after the retries: %v", err)
+	}
+}
+
+func TestStopsOnRefusal(t *testing.T) {
+	platform := &fakePlatform{statuses: []int{http.StatusUnauthorized}}
+	cfg, waits := config(t, platform)
+	if _, err := Send(context.Background(), cfg, readings(3)); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("a refused token should stop at once: %v", err)
+	}
+	if len(*waits) != 0 || len(platform.headers) != 1 {
+		t.Errorf("no retry expected: waits=%v requests=%d", *waits, len(platform.headers))
+	}
+
+	platform = &fakePlatform{statuses: []int{http.StatusOK, http.StatusBadRequest}}
+	cfg, _ = config(t, platform)
+	res, err := Send(context.Background(), cfg, readings(4))
+	if err == nil || !strings.Contains(err.Error(), "Refusé pour le test.") || res.Sent != 2 {
+		t.Errorf("a refused batch should stop the upload and tell how far it went: %+v %v", res, err)
+	}
+}

@@ -16,6 +16,8 @@ status, and sends them to a print fleet monitoring platform.
   - `1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0` and `.7.0` HP black and colour page counts, asked only of
     HP printers
 - It never reads `sysContact`, print jobs, user names or anything outside printers.
+- Its only other traffic is the upload of readings to the platform, when a server is given: an
+  HTTPS POST carrying the token of the agent (see below).
 - One static binary per platform, no runtime to install. Single external dependency:
   [gosnmp](https://github.com/gosnmp/gosnmp).
 
@@ -27,6 +29,8 @@ printagent discover 192.168.1.0/24                 # find SNMP devices, flag pri
 printagent read 192.168.1.50                       # read one printer, JSON on stdout
 printagent scan -o reading.json 192.168.1.0/24     # discover, then read every printer
 printagent read -replay walk.snmpwalk              # read from a recorded walk instead of a printer
+printagent scan -server https://printhub.example.com 192.168.1.0/24   # read, then send
+printagent run -server https://printhub.example.com 192.168.1.0/24    # read and send every 15 min
 ```
 
 Options: `-community`, `-snmp-version 1|2c|3`, `-port`, `-timeout`, `-retries`, and for discovery
@@ -39,6 +43,25 @@ models never do, some HP answer too slowly for large tables), the agent goes on 
 object at a time, from where it stopped.
 
 Replay files are Net-SNMP walks recorded with `snmpwalk -ObentU <printer> 1.3.6.1`.
+
+## Sending readings to the platform
+
+With `-server` (or `PRINTAGENT_SERVER`), `read` and `scan` post their readings to
+`<server>/api/agent/v1/readings` instead of printing them (`-o` still writes the file), and `run`
+does it in a loop every `-interval` (15 minutes by default), until stopped.
+
+- The token of the agent, shown once when the agent is created in the platform (Parc, Agents,
+  « Ajouter un agent »), is read from
+  `PRINTAGENT_TOKEN` or from the file given by `-token-file`, never from the command line, where
+  the shell history and the process list would show it.
+- HTTPS is required. Plain HTTP is accepted only for a server on the same machine, or with
+  `-allow-http` on a test network.
+- Readings go in batches of 200 with the agent version, host name and system. A network error, a
+  server error or a "too many requests" answer is retried three times (after 2, 4 and 8 seconds,
+  or the `Retry-After` delay); a refused token stops at once. In `run` mode, readings that could
+  not be sent are kept in memory (5,000 at most) and sent with the next round.
+- The platform answers with the number of readings accepted and refused, and why: the agent prints
+  it on the error output.
 
 ## What the vendor objects add
 

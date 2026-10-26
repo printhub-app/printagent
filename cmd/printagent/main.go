@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"printagent/internal/discovery"
 	"printagent/internal/printer"
 	"printagent/internal/snmp"
+	"printagent/internal/upload"
 )
 
 var version = "0.2.0-dev"
@@ -27,15 +29,20 @@ Commandes :
   printagent read [options] <adresse>...             relever une ou plusieurs imprimantes (JSON)
   printagent read -replay <fichier.snmpwalk>         relire un relevé enregistré avec snmpwalk
   printagent scan [options] [plage|adresse]...       trouver puis relever les imprimantes (JSON)
+  printagent run -server <url> [plage|adresse]...    relever et envoyer à la plateforme, en continu
   printagent version
 
-Sans plage, discover et scan interrogent le réseau local de la machine.
+Sans plage, discover, scan et run interrogent le réseau local de la machine.
+Avec -server, read et scan envoient les relevés à la plateforme au lieu de les afficher.
 
 Exemples :
   printagent discover
   printagent discover 192.168.1.0/24
   printagent scan -community public -o releve.json 192.168.1.0/24
+  printagent scan -server https://printhub.exemple.fr 192.168.1.0/24
+  printagent run -server https://printhub.exemple.fr -interval 15m 192.168.1.0/24
 
+Jeton de l'agent : variable d'environnement PRINTAGENT_TOKEN ou fichier indiqué par -token-file.
 Mots de passe SNMPv3 : variables d'environnement PRINTAGENT_V3_AUTH_PASS et PRINTAGENT_V3_PRIV_PASS.
 « printagent <commande> -h » détaille les options.
 `
@@ -56,6 +63,8 @@ func main() {
 		err = runRead(ctx, args)
 	case "scan":
 		err = runScan(ctx, args)
+	case "run":
+		err = runLoop(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -207,7 +216,9 @@ func runDiscover(ctx context.Context, args []string) error {
 func runRead(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("read", flag.ExitOnError)
 	var sf snmpFlags
+	var uf uploadFlags
 	sf.register(fs)
+	uf.register(fs)
 	replay := fs.String("replay", "", "relire un relevé enregistré avec snmpwalk -ObentU")
 	out := fs.String("o", "", "écrire le JSON dans ce fichier")
 	compact := fs.Bool("compact", false, "JSON sur une seule ligne")
@@ -231,36 +242,186 @@ func runRead(ctx context.Context, args []string) error {
 			readings = append(readings, readOne(ctx, &sf, addr))
 		}
 	}
-	return output(*out, readings, !*compact)
+	return deliver(ctx, &uf, *out, readings, !*compact)
 }
 
 func runScan(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	var sf snmpFlags
 	var df scanFlags
+	var uf uploadFlags
 	sf.register(fs)
 	df.register(fs)
+	uf.register(fs)
 	out := fs.String("o", "", "écrire le JSON dans ce fichier")
 	compact := fs.Bool("compact", false, "JSON sur une seule ligne")
 	specs := parseArgs(fs, args)
 	if err := sf.validate(); err != nil {
 		return err
 	}
+	if _, err := uf.sender(); err != nil {
+		return err // Before a scan that may take minutes.
+	}
 
-	results, err := discover(ctx, &sf, &df, specs)
+	readings, err := collect(ctx, &sf, &df, specs, true)
 	if err != nil {
 		return err
 	}
+	return deliver(ctx, &uf, *out, readings, !*compact)
+}
+
+// collect discovers the printers of specs, then reads each of them.
+func collect(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string, verbose bool) ([]printer.Reading, error) {
+	results, err := discover(ctx, sf, df, specs)
+	if err != nil {
+		return nil, err
+	}
 	readings := []printer.Reading{}
 	for _, r := range results {
-		if !r.Printer {
+		if !r.Printer || ctx.Err() != nil {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "Relevé de %s...\n", r.Address)
-		readings = append(readings, readOne(ctx, &sf, r.Address))
+		if verbose {
+			fmt.Fprintf(os.Stderr, "Relevé de %s...\n", r.Address)
+		}
+		readings = append(readings, readOne(ctx, sf, r.Address))
 	}
 	fmt.Fprintf(os.Stderr, "%d imprimante(s) relevée(s).\n", len(readings))
-	return output(*out, readings, !*compact)
+	return readings, ctx.Err()
+}
+
+// runLoop collects and sends at a fixed interval until stopped. Readings the platform could not
+// receive are kept, up to a limit, and sent again with the next round.
+func runLoop(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	var sf snmpFlags
+	var df scanFlags
+	var uf uploadFlags
+	sf.register(fs)
+	df.register(fs)
+	uf.register(fs)
+	interval := fs.Duration("interval", 15*time.Minute, "temps entre deux relevés")
+	specs := parseArgs(fs, args)
+	if err := sf.validate(); err != nil {
+		return err
+	}
+	if uf.server == "" {
+		return errors.New("indiquer la plateforme avec -server (ou PRINTAGENT_SERVER)")
+	}
+	cfg, err := uf.sender()
+	if err != nil {
+		return err
+	}
+	if *interval < time.Minute {
+		return errors.New("-interval : une minute au moins")
+	}
+
+	const keepAtMost = 5000
+	var pending []printer.Reading
+	for {
+		logf("Début du relevé.")
+		readings, err := collect(ctx, &sf, &df, specs, false)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			logf("Relevé impossible : %v", err)
+		}
+		pending = append(pending, readings...)
+		if len(pending) > keepAtMost {
+			pending = pending[len(pending)-keepAtMost:]
+		}
+		res, err := upload.Send(ctx, cfg, pending)
+		report(res)
+		switch {
+		case errors.Is(err, upload.ErrUnauthorized):
+			return err
+		case err != nil && ctx.Err() == nil:
+			pending = pending[res.Sent:]
+			logf("Envoi interrompu : %v. %d relevé(s) gardé(s) pour le prochain envoi.", err, len(pending))
+		default:
+			pending = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(*interval):
+		}
+	}
+}
+
+type uploadFlags struct {
+	server    string
+	tokenFile string
+	allowHTTP bool
+}
+
+func (f *uploadFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&f.server, "server", os.Getenv("PRINTAGENT_SERVER"), "adresse de la plateforme, par exemple https://printhub.exemple.fr")
+	fs.StringVar(&f.tokenFile, "token-file", "", "fichier contenant le jeton de l'agent (sinon PRINTAGENT_TOKEN)")
+	fs.BoolVar(&f.allowHTTP, "allow-http", false, "accepter une plateforme en http sur un réseau de test")
+}
+
+// sender returns a zero config without error when no server is given: nothing is sent then.
+func (f *uploadFlags) sender() (upload.Config, error) {
+	if f.server == "" {
+		return upload.Config{}, nil
+	}
+	endpoint, err := upload.Endpoint(f.server, f.allowHTTP)
+	if err != nil {
+		return upload.Config{}, err
+	}
+	// The token never goes on the command line, where the shell history and ps would show it.
+	token := strings.TrimSpace(os.Getenv("PRINTAGENT_TOKEN"))
+	if f.tokenFile != "" {
+		data, err := os.ReadFile(f.tokenFile)
+		if err != nil {
+			return upload.Config{}, fmt.Errorf("jeton : %w", err)
+		}
+		token = strings.TrimSpace(string(data))
+	}
+	if token == "" {
+		return upload.Config{}, errors.New("jeton de l'agent manquant : PRINTAGENT_TOKEN ou -token-file")
+	}
+	return upload.Config{Endpoint: endpoint, Token: token, Version: version, Retries: 3}, nil
+}
+
+// deliver sends the readings when a server is given, and writes them out when asked to or when
+// nothing is sent.
+func deliver(ctx context.Context, uf *uploadFlags, path string, readings []printer.Reading, pretty bool) error {
+	cfg, err := uf.sender()
+	if err != nil {
+		return err
+	}
+	if cfg.Endpoint == "" || path != "" {
+		if err := output(path, readings, pretty); err != nil {
+			return err
+		}
+	}
+	if cfg.Endpoint == "" {
+		return nil
+	}
+	res, err := upload.Send(ctx, cfg, readings)
+	report(res)
+	return err
+}
+
+func report(res upload.Result) {
+	if res.Sent == 0 && len(res.Errors) == 0 {
+		return
+	}
+	logf("Envoyé à la plateforme : %d relevé(s), %d accepté(s), %d refusé(s).", res.Sent, res.Accepted, res.Rejected)
+	for i, e := range res.Errors {
+		if i == 10 {
+			logf("  ... et %d autre(s).", len(res.Errors)-10)
+			break
+		}
+		logf("  relevé %d refusé : %s", e.Index+1, e.Message)
+	}
+}
+
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
 }
 
 func readOne(ctx context.Context, sf *snmpFlags, addr string) printer.Reading {
