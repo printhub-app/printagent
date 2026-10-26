@@ -12,6 +12,11 @@ var allowed = []string{
 	"1.3.6.1.2.1.1",    // system: description, name, location, uptime
 	"1.3.6.1.2.1.25.3", // HOST-RESOURCES-MIB hrDevice: printer model, status, error flags
 	"1.3.6.1.2.1.43",   // Printer-MIB: serial number, counters, supplies, colorants
+
+	// Single vendor objects, where the Printer-MIB falls short (see printer/vendor.go).
+	"1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0", // Brother brInfoMaintenance: toner and drum life left
+	"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0", // HP print engine: black pages
+	"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0", // HP print engine: colour pages
 }
 
 var ErrNotAllowed = errors.New("OID outside the allowed subtrees")

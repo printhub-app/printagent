@@ -16,6 +16,12 @@ func TestAllowed(t *testing.T) {
 		"1.3.6.1.2.1.25.4.2.1.2":       false, // running software
 		"1.3.6.1.2.1.430":              false, // prefix trap: 430 is not under 43
 		"1.3.6.1.4.1.11.2.3.9.4":       false,
+
+		"1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0":  true,  // Brother maintenance records
+		"1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.1.0":  false, // other Brother objects stay out
+		"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0":  true,  // HP black pages
+		"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0":  true,  // HP colour pages
+		"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.60.0": false,
 	}
 	for oid, want := range cases {
 		if got := Allowed(oid); got != want {
@@ -26,6 +32,7 @@ func TestAllowed(t *testing.T) {
 
 const walk = `.1.3.6.1.2.1.1.1.0 = STRING: "HP \"ETHERNET\" MULTI"
 .1.3.6.1.2.1.1.3.0 = Timeticks: (8640000) 1 day, 0:00:00.00
+.1.3.6.1.2.1.1.3.1 = 8640000
 .1.3.6.1.2.1.1.6.0 = STRING: "Accueil
 2e etage"
 .1.3.6.1.2.1.2.1.0 = INTEGER: 2
@@ -53,6 +60,9 @@ func TestReplay(t *testing.T) {
 	if !vals[4].Missing() {
 		t.Error("absent OID should be reported missing")
 	}
+	if bare, _ := c.Get("1.3.6.1.2.1.1.3.1"); bare[0].Kind != KindInt || bare[0].Int != 8640000 {
+		t.Errorf("a bare number (snmpwalk -Ot) should read as an integer, got %+v", bare[0])
+	}
 
 	var levels []int64
 	if err := c.Walk("1.3.6.1.2.1.43.11.1.1.9", func(p PDU) error { levels = append(levels, p.Int); return nil }); err != nil {
@@ -78,6 +88,9 @@ func TestReplay(t *testing.T) {
 func TestPrintableLatin1(t *testing.T) {
 	if got := printable([]byte("Bureau 2\xe8me")); got != "Bureau 2ème" {
 		t.Errorf("got %q", got)
+	}
+	if got := printable([]byte("Unit\x82 de fusion")); got != "Unité de fusion" {
+		t.Errorf("CP850 text should be decoded, got %q", got)
 	}
 	if got := printable([]byte{0x01, 0x02}); got != "0102" {
 		t.Errorf("binary value should be hex, got %q", got)

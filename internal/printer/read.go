@@ -19,7 +19,15 @@ type Reading struct {
 	Device      Device    `json:"device"`
 	Counters    []Counter `json:"counters"`
 	Supplies    []Supply  `json:"supplies"`
-	Warnings    []string  `json:"warnings,omitempty"`
+	// Black and colour pages from a vendor MIB, sent only when they add up to the Printer-MIB total.
+	PageCounters *PageCounters `json:"pageCounters,omitempty"`
+	Warnings     []string      `json:"warnings,omitempty"`
+}
+
+type PageCounters struct {
+	Total int64 `json:"total"`
+	Mono  int64 `json:"mono"`
+	Color int64 `json:"color"`
 }
 
 type Device struct {
@@ -54,6 +62,8 @@ type Supply struct {
 	Level            int64  `json:"level"`
 	LevelState       string `json:"levelState"`
 	RemainingPercent *int   `json:"remainingPercent,omitempty"`
+	// Set when the level comes from a vendor MIB instead of the Printer-MIB.
+	LevelSource string `json:"levelSource,omitempty"`
 }
 
 var errStop = errors.New("stop")
@@ -76,17 +86,7 @@ func Probe(c snmp.Client) (sysDescr, sysName string, isPrinter bool, err error) 
 
 func Read(c snmp.Client, address string, now time.Time) Reading {
 	r := Reading{Address: address, CollectedAt: now.UTC(), Counters: []Counter{}, Supplies: []Supply{}}
-	get := func(oid string) (snmp.PDU, bool) {
-		vals, err := c.Get(oid)
-		if err != nil {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("get %s: %v", oid, err))
-			return snmp.PDU{}, false
-		}
-		if len(vals) == 0 || vals[0].Missing() {
-			return snmp.PDU{}, false
-		}
-		return vals[0], true
-	}
+	get := func(oid string) (snmp.PDU, bool) { return getOne(c, &r, oid) }
 
 	descr, ok := get(oidSysDescr)
 	if !ok {
@@ -129,7 +129,20 @@ func Read(c snmp.Client, address string, now time.Time) Reading {
 
 	r.Counters = readCounters(c, idx, &r)
 	r.Supplies = readSupplies(c, idx, &r)
+	readVendor(c, &r)
 	return r
+}
+
+func getOne(c snmp.Client, r *Reading, oid string) (snmp.PDU, bool) {
+	vals, err := c.Get(oid)
+	if err != nil {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("get %s: %v", oid, err))
+		return snmp.PDU{}, false
+	}
+	if len(vals) == 0 || vals[0].Missing() {
+		return snmp.PDU{}, false
+	}
+	return vals[0], true
 }
 
 func printerIndex(c snmp.Client) int {
