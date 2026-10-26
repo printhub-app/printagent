@@ -18,7 +18,7 @@ import (
 	"printagent/internal/snmp"
 )
 
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 const usage = `printagent : relevé des imprimantes en SNMP, en lecture seule.
 
@@ -86,7 +86,7 @@ func (f *snmpFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.community, "community", envOr("PRINTAGENT_COMMUNITY", "public"), "communauté SNMP (v1 et v2c)")
 	fs.StringVar(&f.version, "snmp-version", "2c", "version SNMP : 1, 2c ou 3")
 	fs.UintVar(&f.port, "port", 161, "port SNMP des imprimantes")
-	fs.DurationVar(&f.timeout, "timeout", 2*time.Second, "délai d'attente d'une réponse")
+	fs.DurationVar(&f.timeout, "timeout", 3*time.Second, "délai d'attente d'une réponse")
 	fs.IntVar(&f.retries, "retries", 1, "nouvelles tentatives par requête")
 	fs.StringVar(&f.v3User, "v3-user", "", "utilisateur SNMPv3")
 	fs.StringVar(&f.v3Level, "v3-level", "authPriv", "niveau SNMPv3 : noAuthNoPriv, authNoPriv ou authPriv")

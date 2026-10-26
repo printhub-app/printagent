@@ -165,11 +165,57 @@ func (c *live) Walk(root string, fn func(PDU) error) error {
 	if err := check(root); err != nil {
 		return err
 	}
-	walk := c.g.BulkWalk
-	if !c.bulk {
-		walk = c.g.Walk
+	last := ""
+	deliver := func(p PDU) error {
+		last = p.OID
+		return fn(p)
 	}
-	return walk(root, func(v gosnmp.SnmpPDU) error { return fn(convert(v)) })
+	if c.bulk {
+		err := c.g.BulkWalk(root, func(v gosnmp.SnmpPDU) error { return deliver(convert(v)) })
+		if err == nil || !isTimeout(err) {
+			return err
+		}
+		// Some printers never answer GETBULK (Brother MFC-L5750DW), others answer too slowly when a
+		// table is large (HP Color LaserJet E67660): go on one object at a time, from where it stopped.
+		c.bulk = false
+	}
+	return c.walkNext(root, last, deliver)
+}
+
+func (c *live) walkNext(root, from string, fn func(PDU) error) error {
+	prefix := normalize(root) + "."
+	oid := normalize(root)
+	if from != "" {
+		oid = from
+	}
+	for {
+		pkt, err := c.g.GetNext([]string{oid})
+		if err != nil {
+			return err
+		}
+		if pkt.Error != gosnmp.NoError || len(pkt.Variables) == 0 {
+			return nil
+		}
+		p := convert(pkt.Variables[0])
+		if p.Missing() || !strings.HasPrefix(p.OID, prefix) || !increasing(oid, p.OID) {
+			return nil
+		}
+		if err := fn(p); err != nil {
+			return err
+		}
+		oid = p.OID
+	}
+}
+
+// increasing guards against agents that answer GETNEXT with the same or an earlier OID.
+func increasing(prev, next string) bool {
+	a, okA := parseOID(prev)
+	b, okB := parseOID(next)
+	return okA && okB && compareOID(b, a) > 0
+}
+
+func isTimeout(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout")
 }
 
 func (c *live) Close() error {
