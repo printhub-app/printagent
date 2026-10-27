@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,7 +28,7 @@ const usage = `printagent : relevé des imprimantes en SNMP, en lecture seule.
 Commandes :
   printagent discover [options] [plage|adresse]...   trouver les imprimantes d'un réseau
   printagent read [options] <adresse>...             relever une ou plusieurs imprimantes (JSON)
-  printagent read -replay <fichier.snmpwalk>         relire un relevé enregistré avec snmpwalk
+  printagent read -replay <fichier> [adresse]        relire un relevé enregistré avec snmpwalk
   printagent scan [options] [plage|adresse]...       trouver puis relever les imprimantes (JSON)
   printagent run -server <url> [plage|adresse]...    relever et envoyer à la plateforme, en continu
   printagent version
@@ -219,18 +220,18 @@ func runRead(ctx context.Context, args []string) error {
 	var uf uploadFlags
 	sf.register(fs)
 	uf.register(fs)
-	replay := fs.String("replay", "", "relire un relevé enregistré avec snmpwalk -ObentU")
+	replay := fs.String("replay", "", "relire un relevé enregistré avec snmpwalk -ObentU, daté de la modification du fichier")
 	out := fs.String("o", "", "écrire le JSON dans ce fichier")
 	compact := fs.Bool("compact", false, "JSON sur une seule ligne")
 	addrs := parseArgs(fs, args)
 
 	var readings []printer.Reading
 	if *replay != "" {
-		c, err := snmp.OpenReplay(*replay)
+		r, err := readReplay(*replay, addrs, uf.server != "")
 		if err != nil {
 			return err
 		}
-		readings = append(readings, printer.Read(c, "replay:"+filepath.Base(*replay), time.Now()))
+		readings = append(readings, r)
 	} else {
 		if len(addrs) == 0 {
 			return errors.New("indiquer au moins une adresse")
@@ -243,6 +244,43 @@ func runRead(ctx context.Context, args []string) error {
 		}
 	}
 	return deliver(ctx, &uf, *out, readings, !*compact)
+}
+
+// readReplay reads a recorded walk as the printer would have answered, dated when the walk was
+// written. A replay sent without the address of its printer would replace that address on the
+// platform with a file name, so it is refused.
+func readReplay(path string, addrs []string, sending bool) (printer.Reading, error) {
+	if len(addrs) > 1 {
+		return printer.Reading{}, errors.New("-replay : une seule adresse, celle de l'imprimante relevée")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return printer.Reading{}, err
+	}
+	address := replayAddress(path, addrs)
+	if address == "" {
+		if sending {
+			return printer.Reading{}, errors.New("adresse de l'imprimante inconnue : l'indiquer après le fichier, par exemple printagent read -replay walk.snmpwalk 192.168.1.50")
+		}
+		address = "replay:" + filepath.Base(path)
+	}
+	c, err := snmp.OpenReplay(path)
+	if err != nil {
+		return printer.Reading{}, err
+	}
+	return printer.Read(c, address, info.ModTime()), nil
+}
+
+// replayAddress is the address given after the file, or else the name of its folder when that is an
+// IP address, as releve-snmp.sh stores its walks.
+func replayAddress(path string, addrs []string) string {
+	if len(addrs) == 1 {
+		return addrs[0]
+	}
+	if dir := filepath.Base(filepath.Dir(path)); net.ParseIP(dir) != nil {
+		return dir
+	}
+	return ""
 }
 
 func runScan(ctx context.Context, args []string) error {

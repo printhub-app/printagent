@@ -130,6 +130,9 @@ func Read(c snmp.Client, address string, now time.Time) Reading {
 	r.Counters = readCounters(c, idx, &r)
 	r.Supplies = readSupplies(c, idx, &r)
 	readVendor(c, &r)
+	if r.Device.Model == "" && r.Device.SerialNumber == "" && len(r.Counters) == 0 {
+		r.Warnings = append(r.Warnings, "no model, serial number or counter: incomplete reading (printer busy, or walk cut short)")
+	}
 	return r
 }
 

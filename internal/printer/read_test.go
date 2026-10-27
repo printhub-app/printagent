@@ -70,6 +70,15 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
+func TestIncomplete(t *testing.T) {
+	// A walk cut short after the system group, before the host resources and the Printer-MIB.
+	c, _ := snmp.ParseWalk(strings.NewReader(".1.3.6.1.2.1.1.1.0 = STRING: \"Test printer\"\n.1.3.6.1.2.1.1.5.0 = STRING: \"NPI000001\"\n"))
+	r := Read(c, "10.0.0.98", time.Now())
+	if !r.Reachable || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "incomplete reading") {
+		t.Errorf("a printer without model, serial number or counter should be flagged incomplete: %+v", r)
+	}
+}
+
 func TestLevelOf(t *testing.T) {
 	pct := func(p *int) int {
 		if p == nil {

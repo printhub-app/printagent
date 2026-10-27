@@ -28,7 +28,7 @@ printagent discover                                # scan the machine's own netw
 printagent discover 192.168.1.0/24                 # find SNMP devices, flag printers
 printagent read 192.168.1.50                       # read one printer, JSON on stdout
 printagent scan -o reading.json 192.168.1.0/24     # discover, then read every printer
-printagent read -replay walk.snmpwalk              # read from a recorded walk instead of a printer
+printagent read -replay walk.snmpwalk 192.168.1.50 # read from a recorded walk instead of a printer
 printagent scan -server https://printhub.example.com 192.168.1.0/24   # read, then send
 printagent run -server https://printhub.example.com 192.168.1.0/24    # read and send every 15 min
 ```
@@ -42,7 +42,14 @@ Requests wait 3 seconds by default. When a printer does not answer GETBULK in ti
 models never do, some HP answer too slowly for large tables), the agent goes on with GETNEXT, one
 object at a time, from where it stopped.
 
-Replay files are Net-SNMP walks recorded with `snmpwalk -ObentU <printer> 1.3.6.1`.
+Replay files are Net-SNMP walks recorded with `snmpwalk -ObentU <printer> 1.3.6.1`. A replayed
+reading is dated with the modification time of the file. Its address is the one given after the
+file, or else the name of the folder when that is an IP address, as `releve-snmp.sh` stores its
+walks. Without either, the reading is addressed `replay:<file>` and cannot be sent to the platform,
+where it would replace the address of the printer.
+
+A reading with no model, serial number or counter (the printer stopped answering, or the walk was
+cut short) carries a warning saying it is incomplete.
 
 ## Sending readings to the platform
 
