@@ -107,6 +107,18 @@ func TestHPPageCounts(t *testing.T) {
 	}
 }
 
+func TestEpsonPageCounts(t *testing.T) {
+	const epson = ".1.3.6.1.4.1.1248.1.1.2.1.3.1"
+	inks := append(supplyLines(1, 1, 6, 3, 19, 100, 85, "Black Ink Cartridge"), supplyLines(2, 2, 6, 3, 19, 100, 14, "Cyan Ink Cartridge")...)
+
+	r := Read(fakeWalk(t, epson, append(inks, counterLine(3488),
+		".1.3.6.1.4.1.1248.1.2.2.27.1.1.3.1.1 = Counter32: 2211",
+		".1.3.6.1.4.1.1248.1.2.2.27.1.1.4.1.1 = Counter32: 1277")...), "10.0.0.5", time.Now())
+	if pc := r.PageCounters; pc == nil || pc.Total != 3488 || pc.Mono != 2211 || pc.Color != 1277 {
+		t.Errorf("Epson colour printer: %+v %v", r.PageCounters, r.Warnings)
+	}
+}
+
 func TestEnterprise(t *testing.T) {
 	cases := map[string]int{".1.3.6.1.4.1.11.2.3.9.1": 11, "1.3.6.1.4.1.2435.2.3.9.1": 2435, ".1.3.6.1.2.1": 0, "": 0}
 	for oid, want := range cases {

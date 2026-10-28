@@ -6,7 +6,7 @@ status, and sends them to a print fleet monitoring platform.
 ## What it can and cannot do
 
 - It only sends SNMP GET, GETNEXT and GETBULK requests. There is no write (SET) operation in the code.
-- It can only query three standard subtrees and three single vendor objects, enforced before any
+- It can only query three standard subtrees and five single vendor objects, enforced before any
   packet is sent ([allowlist.go](internal/snmp/allowlist.go)):
   - `1.3.6.1.2.1.1` system (description, name, location, uptime)
   - `1.3.6.1.2.1.25.3` HOST-RESOURCES-MIB devices (printer model, status, error flags)
@@ -15,6 +15,8 @@ status, and sends them to a print fleet monitoring platform.
     asked only of Brother printers
   - `1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0` and `.7.0` HP black and colour page counts, asked only of
     HP printers
+  - `1.3.6.1.4.1.1248.1.2.2.27.1.1.3.1.1` and `.4.1.1` Epson black and colour page counts, asked only
+    of Epson printers
 - It never reads `sysContact`, print jobs, user names or anything outside printers.
 - Its only other traffic is the upload of readings to the platform, when a server is given: an
   HTTPS POST carrying the token of the agent (see below).
@@ -82,6 +84,9 @@ Checked against walks of real printers (October 2026):
   branch from walks, so both objects are asked for directly. They are kept only when they add up to
   the Printer-MIB total (within 1 %), and when a printer without colour supplies shows no colour
   page; otherwise a warning explains why they were dropped.
+- **Epson**: `pageCounters` too, from two counters of the Epson MIB, kept on the same conditions as
+  HP. On an AM-C4000, copying one black page raised the first counter by one. The maintenance box
+  and the cartridge serial numbers are only in that MIB as well, and are not read yet.
 - **Kyocera** production models (TASKalfa 9002i) give no toner level at all, not even in their
   private MIB: only the `lowToner` error flag is left.
 

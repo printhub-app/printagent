@@ -12,8 +12,11 @@ const (
 	oidBrotherMaintenance = "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0"
 	oidHPMonoPages        = "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0"
 	oidHPColorPages       = "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0"
+	oidEpsonMonoPages     = "1.3.6.1.4.1.1248.1.2.2.27.1.1.3.1.1"
+	oidEpsonColorPages    = "1.3.6.1.4.1.1248.1.2.2.27.1.1.4.1.1"
 
 	enterpriseHP      = 11
+	enterpriseEpson   = 1248
 	enterpriseBrother = 2435
 )
 
@@ -29,7 +32,9 @@ func readVendor(c snmp.Client, r *Reading) {
 	case enterpriseBrother:
 		readBrother(c, r)
 	case enterpriseHP:
-		readHPPages(c, r)
+		readPageCounts(c, r, "HP", oidHPMonoPages, oidHPColorPages)
+	case enterpriseEpson:
+		readPageCounts(c, r, "Epson", oidEpsonMonoPages, oidEpsonColorPages)
 	}
 }
 
@@ -118,14 +123,15 @@ func setVendorLevel(supplies []Supply, match func(Supply) bool, hundredths int64
 	}
 }
 
-// readHPPages reads the black and colour page counts cost per page billing needs. Checked on site:
-// on a monochrome M426fdn the black count equals the Printer-MIB total and the colour object does
-// not exist; on colour models both add up to the total. The values are still kept only when they
-// add up, and when a printer without colour supplies shows no colour page.
-func readHPPages(c snmp.Client, r *Reading) {
-	vals, err := c.Get(oidHPMonoPages, oidHPColorPages)
+// readPageCounts reads the black and colour page counts cost per page billing needs, from a vendor
+// MIB. Checked on site: on a monochrome HP M426fdn the black count equals the Printer-MIB total and
+// the colour object does not exist; on colour HP models both add up to the total; on an Epson
+// AM-C4000, copying one black page raised the black count by one. The values are still kept only
+// when they add up, and when a printer without colour supplies shows no colour page.
+func readPageCounts(c snmp.Client, r *Reading, brand, monoOID, colorOID string) {
+	vals, err := c.Get(monoOID, colorOID)
 	if err != nil {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("get HP page counts: %v", err))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("get %s page counts: %v", brand, err))
 		return
 	}
 	if len(vals) != 2 || vals[0].Kind != snmp.KindInt {
@@ -139,7 +145,7 @@ func readHPPages(c snmp.Client, r *Reading) {
 	tolerance := max(total/100, 50)
 	diff := mono + color - total
 	if total <= 0 || diff < -tolerance || diff > tolerance || (color > 0 && !hasColorSupply(r.Supplies)) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("HP page counts ignored: black %d + colour %d against a total of %d", mono, color, total))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s page counts ignored: black %d + colour %d against a total of %d", brand, mono, color, total))
 		return
 	}
 	r.PageCounters = &PageCounters{Total: total, Mono: mono, Color: color}

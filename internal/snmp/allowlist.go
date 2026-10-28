@@ -17,6 +17,8 @@ var allowed = []string{
 	"1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0", // Brother brInfoMaintenance: toner and drum life left
 	"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0", // HP print engine: black pages
 	"1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0", // HP print engine: colour pages
+	"1.3.6.1.4.1.1248.1.2.2.27.1.1.3.1.1",  // Epson: black and white pages
+	"1.3.6.1.4.1.1248.1.2.2.27.1.1.4.1.1",  // Epson: colour pages
 }
 
 var ErrNotAllowed = errors.New("OID outside the allowed subtrees")
