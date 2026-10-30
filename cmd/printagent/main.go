@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,13 +17,16 @@ import (
 	"syscall"
 	"time"
 
+	"printagent/internal/agent"
+	"printagent/internal/config"
 	"printagent/internal/discovery"
 	"printagent/internal/printer"
 	"printagent/internal/snmp"
+	"printagent/internal/store"
 	"printagent/internal/upload"
 )
 
-var version = "0.2.0-dev"
+var version = "0.3.0-dev"
 
 const usage = `printagent : relevé des imprimantes en SNMP, en lecture seule.
 
@@ -31,7 +35,7 @@ Commandes :
   printagent read [options] <adresse|nom>...             relever une ou plusieurs imprimantes (JSON)
   printagent read -replay <fichier> [adresse]            relire un relevé enregistré avec snmpwalk
   printagent scan [options] [plage|adresse|nom]...       trouver puis relever les imprimantes (JSON)
-  printagent run -server <url> [plage|adresse|nom]...    relever et envoyer à la plateforme, en continu
+  printagent run [options] [plage|adresse|nom]...        relever en continu, envoyer et garder les relevés
   printagent version
 
 Sans plage, discover, scan et run interrogent le réseau local de la machine. Un nom d'hôte
@@ -50,6 +54,12 @@ Mots de passe SNMPv3 : variables d'environnement PRINTAGENT_V3_AUTH_PASS et PRIN
 Proxy vers la plateforme : -proxy, mot de passe dans PRINTAGENT_PROXY_PASS. Le SNMP n'y passe jamais.
 « printagent <commande> -h » détaille les options.
 `
+
+// The queue on disk stops growing at whichever limit comes first.
+const (
+	queueMaxReadings = 50_000
+	queueMaxBytes    = 200 << 20
+)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -120,23 +130,74 @@ func (f *snmpFlags) validate() error {
 	return fmt.Errorf("version SNMP inconnue : %q (1, 2c ou 3)", f.version)
 }
 
-func (f *snmpFlags) config(addr string, timeout time.Duration, retries int) snmp.Config {
+// settings are the options as the config file writes them. SNMPv3 settings stay out of a v1 or
+// v2c file.
+func (f *snmpFlags) settings() config.SNMP {
+	s := config.SNMP{Version: f.version, Community: f.community, Port: int(f.port), Timeout: config.Duration(f.timeout), Retries: f.retries}
+	if f.version == "3" {
+		s.V3User, s.V3Level, s.V3Auth, s.V3Priv = f.v3User, f.v3Level, f.v3Auth, f.v3Priv
+	}
+	return s
+}
+
+// conn takes the SNMPv3 passwords from the environment, never from the command line.
+func (f *snmpFlags) conn() snmpConn {
+	return snmpConn{settings: f.settings(), authPass: os.Getenv("PRINTAGENT_V3_AUTH_PASS"), privPass: os.Getenv("PRINTAGENT_V3_PRIV_PASS")}
+}
+
+// snmpConn is what it takes to open an SNMP session with a printer.
+type snmpConn struct {
+	settings config.SNMP
+	authPass string
+	privPass string
+}
+
+func (c snmpConn) config(addr string, timeout time.Duration, retries int) snmp.Config {
+	s := c.settings
 	return snmp.Config{
 		Address:   addr,
-		Port:      uint16(f.port),
-		Version:   f.version,
-		Community: f.community,
+		Port:      uint16(s.Port),
+		Version:   s.Version,
+		Community: s.Community,
 		Timeout:   timeout,
 		Retries:   retries,
 		V3: snmp.V3Config{
-			User:      f.v3User,
-			Level:     f.v3Level,
-			AuthProto: f.v3Auth,
-			AuthPass:  os.Getenv("PRINTAGENT_V3_AUTH_PASS"),
-			PrivProto: f.v3Priv,
-			PrivPass:  os.Getenv("PRINTAGENT_V3_PRIV_PASS"),
+			User:      s.V3User,
+			Level:     s.V3Level,
+			AuthProto: s.V3Auth,
+			AuthPass:  c.authPass,
+			PrivProto: s.V3Priv,
+			PrivPass:  c.privPass,
 		},
 	}
+}
+
+// prober asks an address whether it answers SNMP and implements the Printer-MIB, without retry:
+// discovery goes over many silent addresses, and asks those a second time anyway.
+func (c snmpConn) prober(timeout time.Duration) discovery.Prober {
+	return func(ctx context.Context, addr string) (discovery.Result, bool) {
+		cl, err := snmp.Dial(ctx, c.config(addr, timeout, 0))
+		if err != nil {
+			return discovery.Result{}, false
+		}
+		defer cl.Close()
+		descr, name, isPrinter, err := printer.Probe(cl)
+		if err != nil {
+			return discovery.Result{}, false
+		}
+		return discovery.Result{Address: addr, Printer: isPrinter, SysName: name, SysDescr: descr}, true
+	}
+}
+
+// read reads one printer. A printer that cannot be reached still gives a reading, which says why.
+func (c snmpConn) read(ctx context.Context, addr string) printer.Reading {
+	cl, err := snmp.Dial(ctx, c.config(addr, time.Duration(c.settings.Timeout), c.settings.Retries))
+	if err != nil {
+		return printer.Reading{Address: addr, CollectedAt: time.Now().UTC(), Counters: []printer.Counter{},
+			Supplies: []printer.Supply{}, Warnings: []string{err.Error()}}
+	}
+	defer cl.Close()
+	return printer.Read(cl, addr, time.Now())
 }
 
 type scanFlags struct {
@@ -153,7 +214,11 @@ func (f *scanFlags) register(fs *flag.FlagSet) {
 	fs.DurationVar(&f.probeTimeout, "probe-timeout", time.Second, "délai d'attente pendant la recherche")
 }
 
-func discover(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string) ([]discovery.Result, error) {
+func (f *scanFlags) settings() config.Discovery {
+	return config.Discovery{Concurrency: f.concurrency, Rate: f.rate, MaxHosts: f.maxHosts, ProbeTimeout: config.Duration(f.probeTimeout)}
+}
+
+func discover(ctx context.Context, conn snmpConn, df *scanFlags, specs []string) ([]discovery.Result, error) {
 	if len(specs) == 0 {
 		nets, err := discovery.LocalNetworks(df.maxHosts)
 		if err != nil || len(nets) == 0 {
@@ -181,19 +246,7 @@ func discover(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string)
 		}
 	}
 	fmt.Fprintf(os.Stderr, "Recherche sur %d adresse(s), avec un second passage pour les imprimantes en veille...\n", len(addrs))
-	probe := func(ctx context.Context, addr string) (discovery.Result, bool) {
-		c, err := snmp.Dial(ctx, sf.config(addr, df.probeTimeout, 0))
-		if err != nil {
-			return discovery.Result{}, false
-		}
-		defer c.Close()
-		descr, name, isPrinter, err := printer.Probe(c)
-		if err != nil {
-			return discovery.Result{}, false
-		}
-		return discovery.Result{Address: addr, Printer: isPrinter, SysName: name, SysDescr: descr}, true
-	}
-	return discovery.Discover(ctx, addrs, df.concurrency, df.rate, probe), nil
+	return discovery.Discover(ctx, addrs, df.concurrency, df.rate, conn.prober(df.probeTimeout)), nil
 }
 
 func runDiscover(ctx context.Context, args []string) error {
@@ -208,7 +261,7 @@ func runDiscover(ctx context.Context, args []string) error {
 		return err
 	}
 
-	results, err := discover(ctx, &sf, &df, specs)
+	results, err := discover(ctx, sf.conn(), &df, specs)
 	if err != nil {
 		return err
 	}
@@ -258,7 +311,7 @@ func runRead(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			readings = append(readings, readOne(ctx, &sf, addr))
+			readings = append(readings, sf.conn().read(ctx, addr))
 		}
 	}
 	return deliver(ctx, &uf, *out, readings, !*compact)
@@ -339,35 +392,36 @@ func runScan(ctx context.Context, args []string) error {
 		return err // Before a scan that may take minutes.
 	}
 
-	readings, err := collect(ctx, &sf, &df, specs, true)
+	conn := sf.conn()
+	results, err := discover(ctx, conn, &df, specs)
 	if err != nil {
 		return err
-	}
-	return deliver(ctx, &uf, *out, readings, !*compact)
-}
-
-// collect discovers the printers of specs, then reads each of them.
-func collect(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string, verbose bool) ([]printer.Reading, error) {
-	results, err := discover(ctx, sf, df, specs)
-	if err != nil {
-		return nil, err
 	}
 	readings := []printer.Reading{}
 	for _, r := range results {
 		if !r.Printer || ctx.Err() != nil {
 			continue
 		}
-		if verbose {
-			fmt.Fprintf(os.Stderr, "Relevé de %s...\n", r.Address)
-		}
-		readings = append(readings, readOne(ctx, sf, r.Address))
+		fmt.Fprintf(os.Stderr, "Relevé de %s...\n", r.Address)
+		readings = append(readings, conn.read(ctx, r.Address))
 	}
 	fmt.Fprintf(os.Stderr, "%d imprimante(s) relevée(s).\n", len(readings))
-	return readings, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return deliver(ctx, &uf, *out, readings, !*compact)
 }
 
-// runLoop collects and sends at a fixed interval until stopped. Readings the platform could not
-// receive are kept, up to a limit, and sent again with the next round.
+// secrets stay apart from the settings: they never appear on a command line or in the config file.
+type secrets struct {
+	token     string
+	v3Auth    string
+	v3Priv    string
+	proxyPass string
+}
+
+// runLoop is the agent in a terminal, set by its options, with its log on the error output.
+// "printagent service" runs the same loop from a config file, as a service.
 func runLoop(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	var sf snmpFlags
@@ -377,53 +431,144 @@ func runLoop(ctx context.Context, args []string) error {
 	df.register(fs)
 	uf.register(fs)
 	interval := fs.Duration("interval", 15*time.Minute, "temps entre deux relevés")
+	discoverEvery := fs.Duration("discover-interval", 0, "temps entre deux recherches d'imprimantes (par défaut, celui de -interval)")
+	archiveDays := fs.Int("archive-days", 0, "jours de relevés gardés dans <data>/readings (0 : aucun)")
+	dataDir := fs.String("data", config.UserDataDir(), "dossier de la file d'attente et de l'archive")
+	exclude := fs.String("exclude", "", "adresses ou plages à ne pas interroger, séparées par des virgules")
 	specs := parseArgs(fs, args)
 	if err := sf.validate(); err != nil {
 		return err
 	}
-	if uf.server == "" {
-		return errors.New("indiquer la plateforme avec -server (ou PRINTAGENT_SERVER)")
-	}
-	cfg, err := uf.sender()
-	if err != nil {
-		return err
+	if uf.server == "" && *archiveDays == 0 {
+		return errors.New("indiquer la plateforme avec -server (ou PRINTAGENT_SERVER), ou garder les relevés avec -archive-days")
 	}
 	if *interval < time.Minute {
 		return errors.New("-interval : une minute au moins")
 	}
+	if *discoverEvery == 0 {
+		*discoverEvery = *interval
+	}
+	if *discoverEvery < *interval {
+		return errors.New("-discover-interval : au moins la durée de -interval")
+	}
 
-	const keepAtMost = 5000
-	var pending []printer.Reading
-	for {
-		logf("Début du relevé.")
-		readings, err := collect(ctx, &sf, &df, specs, false)
-		if ctx.Err() != nil {
-			return nil
-		}
+	cfg := config.Default()
+	cfg.Targets, cfg.Exclude = specs, splitList(*exclude)
+	cfg.SNMP, cfg.Discovery = sf.settings(), df.settings()
+	cfg.Server, cfg.AllowHTTP, cfg.Proxy = uf.server, uf.allowHTTP, uf.proxy
+	cfg.ReadInterval, cfg.DiscoverInterval = config.Duration(*interval), config.Duration(*discoverEvery)
+	cfg.ArchiveDays = *archiveDays
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	token, err := uf.token()
+	if err != nil {
+		return err
+	}
+	sec := secrets{token: token, v3Auth: os.Getenv("PRINTAGENT_V3_AUTH_PASS"), v3Priv: os.Getenv("PRINTAGENT_V3_PRIV_PASS"),
+		proxyPass: os.Getenv("PRINTAGENT_PROXY_PASS")}
+	return runAgent(ctx, cfg, sec, *dataDir)
+}
+
+// runAgent runs the loop of the agent until ctx is done: discovery and readings on their cadences,
+// archive and queue in dataDir, upload when there is a platform.
+func runAgent(ctx context.Context, cfg config.Config, sec secrets, dataDir string) error {
+	targets, err := discovery.Parse(cfg.Targets, cfg.Discovery.MaxHosts)
+	if err != nil {
+		return err
+	}
+	exclude, err := discovery.ParseExclude(cfg.Exclude)
+	if err != nil {
+		return err
+	}
+	conn := snmpConn{settings: cfg.SNMP, authPass: sec.v3Auth, privPass: sec.v3Priv}
+	probe := conn.prober(time.Duration(cfg.Discovery.ProbeTimeout))
+	s := agent.Settings{
+		Targets:          targets,
+		Exclude:          exclude,
+		MaxHosts:         cfg.Discovery.MaxHosts,
+		ReadInterval:     time.Duration(cfg.ReadInterval),
+		DiscoverInterval: time.Duration(cfg.DiscoverInterval),
+	}
+	if cfg.ArchiveDays > 0 {
+		s.ArchiveDir, s.ArchiveDays = filepath.Join(dataDir, "readings"), cfg.ArchiveDays
+	}
+	f := agent.Funcs{
+		Local:  localPrefixes(cfg.Discovery.MaxHosts),
+		Lookup: discovery.Lookup,
+		Discover: func(ctx context.Context, addrs []netip.Addr) []discovery.Result {
+			return discovery.Discover(ctx, addrs, cfg.Discovery.Concurrency, cfg.Discovery.Rate, probe)
+		},
+		Read: conn.read,
+		Logf: logf,
+	}
+	if cfg.Server != "" {
+		up, err := newSender(cfg.Server, cfg.AllowHTTP, sec.token, cfg.Proxy, sec.proxyPass)
 		if err != nil {
-			logf("Relevé impossible : %v", err)
-		}
-		pending = append(pending, readings...)
-		if len(pending) > keepAtMost {
-			pending = pending[len(pending)-keepAtMost:]
-		}
-		res, err := upload.Send(ctx, cfg, pending)
-		report(res)
-		switch {
-		case errors.Is(err, upload.ErrUnauthorized):
 			return err
-		case err != nil && ctx.Err() == nil:
-			pending = pending[res.Sent:]
-			logf("Envoi interrompu : %v. %d relevé(s) gardé(s) pour le prochain envoi.", err, len(pending))
-		default:
-			pending = nil
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(*interval):
+		if s.Queue, err = store.OpenQueue(filepath.Join(dataDir, "queue"), queueMaxReadings, queueMaxBytes); err != nil {
+			return fmt.Errorf("file d'attente : %w", err)
+		}
+		f.Send = func(ctx context.Context, readings []printer.Reading) (int, error) {
+			res, err := upload.Send(ctx, up, readings)
+			report(res)
+			return res.Sent, err
+		}
+		if n, _ := s.Queue.Len(); n > 0 {
+			logf("%d relevé(s) en attente d'envoi depuis le dernier arrêt.", n)
 		}
 	}
+	logf("printagent %s démarré. %s", version, describe(cfg, s.ArchiveDir))
+	if err := agent.Run(ctx, s, f); err != nil {
+		return err
+	}
+	logf("printagent arrêté.")
+	return nil
+}
+
+// localPrefixes lists the networks of the machine, looked up at each discovery: they can come late
+// after a boot, or change.
+func localPrefixes(max int) func() ([]netip.Prefix, error) {
+	return func() ([]netip.Prefix, error) {
+		nets, err := discovery.LocalNetworks(max)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]netip.Prefix, len(nets))
+		for i, n := range nets {
+			if n.Note != "" {
+				logf("Réseau %s : %s.", n.Prefix, n.Note)
+			}
+			out[i] = n.Prefix
+		}
+		return out, nil
+	}
+}
+
+// describe sums up the settings in one line of the log.
+func describe(cfg config.Config, archiveDir string) string {
+	targets := "réseau local de la machine"
+	if len(cfg.Targets) > 0 {
+		targets = strings.Join(cfg.Targets, ", ")
+	}
+	if len(cfg.Exclude) > 0 {
+		targets += " (sauf " + strings.Join(cfg.Exclude, ", ") + ")"
+	}
+	platform := "aucune"
+	if cfg.Server != "" {
+		platform = cfg.Server
+		if cfg.Proxy != "" {
+			platform += " par le proxy " + cfg.Proxy
+		}
+	}
+	archive := "aucune"
+	if archiveDir != "" {
+		archive = fmt.Sprintf("%d jour(s) dans %s", cfg.ArchiveDays, archiveDir)
+	}
+	return fmt.Sprintf("Cibles : %s. Relevés toutes les %s, recherche toutes les %s. Plateforme : %s. Archive : %s.",
+		targets, config.FormatDuration(time.Duration(cfg.ReadInterval)), config.FormatDuration(time.Duration(cfg.DiscoverInterval)),
+		platform, archive)
 }
 
 type uploadFlags struct {
@@ -518,18 +663,11 @@ func report(res upload.Result) {
 	}
 }
 
-func logf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
-}
+// logOut receives the log: the error output in a terminal, a file for the service.
+var logOut io.Writer = os.Stderr
 
-func readOne(ctx context.Context, sf *snmpFlags, addr string) printer.Reading {
-	c, err := snmp.Dial(ctx, sf.config(addr, sf.timeout, sf.retries))
-	if err != nil {
-		return printer.Reading{Address: addr, CollectedAt: time.Now().UTC(), Counters: []printer.Counter{},
-			Supplies: []printer.Supply{}, Warnings: []string{err.Error()}}
-	}
-	defer c.Close()
-	return printer.Read(c, addr, time.Now())
+func logf(format string, args ...any) {
+	fmt.Fprintf(logOut, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
 }
 
 // parseArgs accepts options anywhere on the line: the standard flag package stops at the first address.
@@ -544,6 +682,17 @@ func parseArgs(fs *flag.FlagSet, args []string) []string {
 		positional = append(positional, args[0])
 		args = args[1:]
 	}
+}
+
+// splitList reads an option that takes values separated by commas.
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func output(path string, v any, pretty bool) error {
