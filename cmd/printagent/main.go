@@ -47,6 +47,7 @@ Exemples :
 
 Jeton de l'agent : variable d'environnement PRINTAGENT_TOKEN ou fichier indiqué par -token-file.
 Mots de passe SNMPv3 : variables d'environnement PRINTAGENT_V3_AUTH_PASS et PRINTAGENT_V3_PRIV_PASS.
+Proxy vers la plateforme : -proxy, mot de passe dans PRINTAGENT_PROXY_PASS. Le SNMP n'y passe jamais.
 « printagent <commande> -h » détaille les options.
 `
 
@@ -429,12 +430,28 @@ type uploadFlags struct {
 	server    string
 	tokenFile string
 	allowHTTP bool
+	proxy     string
 }
 
 func (f *uploadFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.server, "server", os.Getenv("PRINTAGENT_SERVER"), "adresse de la plateforme, par exemple https://printhub.exemple.fr")
 	fs.StringVar(&f.tokenFile, "token-file", "", "fichier contenant le jeton de l'agent (sinon PRINTAGENT_TOKEN)")
 	fs.BoolVar(&f.allowHTTP, "allow-http", false, "accepter une plateforme en http sur un réseau de test")
+	fs.StringVar(&f.proxy, "proxy", os.Getenv("PRINTAGENT_PROXY"), "proxy pour joindre la plateforme, par exemple http://proxy.exemple.fr:3128 (mot de passe : PRINTAGENT_PROXY_PASS)")
+}
+
+// token reads the token of the agent from -token-file or PRINTAGENT_TOKEN, never from the command
+// line, where the shell history and ps would show it.
+func (f *uploadFlags) token() (string, error) {
+	token := strings.TrimSpace(os.Getenv("PRINTAGENT_TOKEN"))
+	if f.tokenFile != "" {
+		data, err := os.ReadFile(f.tokenFile)
+		if err != nil {
+			return "", fmt.Errorf("jeton : %w", err)
+		}
+		token = strings.TrimSpace(string(data))
+	}
+	return token, nil
 }
 
 // sender returns a zero config without error when no server is given: nothing is sent then.
@@ -442,23 +459,29 @@ func (f *uploadFlags) sender() (upload.Config, error) {
 	if f.server == "" {
 		return upload.Config{}, nil
 	}
-	endpoint, err := upload.Endpoint(f.server, f.allowHTTP)
+	token, err := f.token()
 	if err != nil {
 		return upload.Config{}, err
 	}
-	// The token never goes on the command line, where the shell history and ps would show it.
-	token := strings.TrimSpace(os.Getenv("PRINTAGENT_TOKEN"))
-	if f.tokenFile != "" {
-		data, err := os.ReadFile(f.tokenFile)
-		if err != nil {
-			return upload.Config{}, fmt.Errorf("jeton : %w", err)
-		}
-		token = strings.TrimSpace(string(data))
+	return newSender(f.server, f.allowHTTP, token, f.proxy, os.Getenv("PRINTAGENT_PROXY_PASS"))
+}
+
+// newSender checks the platform address, the token and the proxy, and returns the upload settings.
+func newSender(server string, allowHTTP bool, token, proxy, proxyPass string) (upload.Config, error) {
+	endpoint, err := upload.Endpoint(server, allowHTTP)
+	if err != nil {
+		return upload.Config{}, err
 	}
 	if token == "" {
 		return upload.Config{}, errors.New("jeton de l'agent manquant : PRINTAGENT_TOKEN ou -token-file")
 	}
-	return upload.Config{Endpoint: endpoint, Token: token, Version: version, Retries: 3}, nil
+	cfg := upload.Config{Endpoint: endpoint, Token: token, Version: version, Retries: 3}
+	if proxy != "" {
+		if cfg.Proxy, err = upload.ProxyURL(proxy, proxyPass); err != nil {
+			return upload.Config{}, err
+		}
+	}
+	return cfg, nil
 }
 
 // deliver sends the readings when a server is given, and writes them out when asked to or when

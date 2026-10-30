@@ -150,3 +150,59 @@ func TestStopsOnRefusal(t *testing.T) {
 		t.Errorf("a refused batch should stop the upload and tell how far it went: %+v %v", res, err)
 	}
 }
+
+func TestProxyURL(t *testing.T) {
+	u, err := ProxyURL("http://agent@proxy.exemple.fr:3128", "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pass, _ := u.User.Password(); u.Host != "proxy.exemple.fr:3128" || u.User.Username() != "agent" || pass != "s3cret" {
+		t.Errorf("proxy = %v", u)
+	}
+	if u, err := ProxyURL("socks5://proxy.exemple.fr:1080/", ""); err != nil || u.String() != "socks5://proxy.exemple.fr:1080" {
+		t.Errorf("socks5 = %v, %v", u, err)
+	}
+	for _, bad := range []string{"proxy.exemple.fr:3128", "ftp://proxy.exemple.fr", "http://agent:s3cret@proxy.exemple.fr:3128", "http://proxy.exemple.fr/chemin", ""} {
+		if _, err := ProxyURL(bad, ""); err == nil {
+			t.Errorf("proxy %q should be refused", bad)
+		}
+	}
+	if _, err := ProxyURL("http://proxy.exemple.fr:3128", "s3cret"); err == nil {
+		t.Error("a password without a user should be refused")
+	}
+}
+
+func TestProxySelection(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodPost, "https://printhub.example.com/api/agent/v1/readings", nil)
+	tr := withDefaults(Config{}).Client.Transport.(*http.Transport)
+	if tr.Proxy == nil {
+		t.Fatal("without a proxy setting, the proxy of the environment must still apply")
+	}
+	proxy, _ := ProxyURL("http://proxy.exemple.fr:3128", "")
+	tr = withDefaults(Config{Proxy: proxy}).Client.Transport.(*http.Transport)
+	if got, err := tr.Proxy(req); err != nil || got.String() != "http://proxy.exemple.fr:3128" {
+		t.Errorf("explicit proxy = %v, %v", got, err)
+	}
+}
+
+func TestSendThroughProxy(t *testing.T) {
+	var seen []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.RequestURI+" "+r.Header.Get("Proxy-Authorization")+" "+r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"accepted":1,"rejected":0,"errors":[]}`))
+	}))
+	defer proxy.Close()
+	p, err := ProxyURL("http://agent@"+strings.TrimPrefix(proxy.URL, "http://"), "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Endpoint: "http://printhub.invalid" + endpointPath, Token: "pha_test_token", Proxy: p}
+	if res, err := Send(context.Background(), cfg, readings(1)); err != nil || res.Accepted != 1 {
+		t.Fatalf("result=%+v err=%v", res, err)
+	}
+	// "agent:s3cret" in base64.
+	want := "POST http://printhub.invalid/api/agent/v1/readings Basic YWdlbnQ6czNjcmV0 Bearer pha_test_token"
+	if len(seen) != 1 || seen[0] != want {
+		t.Errorf("the proxy saw %q, want %q", seen, want)
+	}
+}

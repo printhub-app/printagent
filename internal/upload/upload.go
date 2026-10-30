@@ -37,7 +37,10 @@ type Config struct {
 	BatchSize int
 	Timeout   time.Duration
 	Retries   int
-	Client    *http.Client
+	// Proxy for the upload, when the network of the client requires one. Without it, the proxy of
+	// the environment (HTTPS_PROXY, NO_PROXY) applies. SNMP never goes through a proxy.
+	Proxy  *url.URL
+	Client *http.Client
 	// Sleep waits between attempts; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -75,6 +78,31 @@ func Endpoint(server string, allowHTTP bool) (string, error) {
 	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), endpointPath) + endpointPath
 	u.RawQuery, u.Fragment = "", ""
 	return u.String(), nil
+}
+
+// ProxyURL checks a proxy address (http, https or socks5) and adds its password, which is never
+// written in the address itself, so that it stays out of the configuration and the command line.
+func ProxyURL(raw, password string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return nil, fmt.Errorf("proxy invalide : %q (exemple : http://proxy.exemple.fr:3128)", raw)
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5":
+	default:
+		return nil, fmt.Errorf("proxy invalide : %q (http, https ou socks5)", raw)
+	}
+	if _, set := u.User.Password(); set {
+		return nil, errors.New("proxy : le mot de passe ne s'écrit pas dans l'adresse, utiliser la variable PRINTAGENT_PROXY_PASS")
+	}
+	if password != "" {
+		if u.User.Username() == "" {
+			return nil, errors.New("proxy : mot de passe sans utilisateur (exemple : http://agent@proxy.exemple.fr:3128)")
+		}
+		u.User = url.UserPassword(u.User.Username(), password)
+	}
+	u.Path = ""
+	return u, nil
 }
 
 func isLoopback(host string) bool {
@@ -122,7 +150,12 @@ func withDefaults(cfg Config) Config {
 		cfg.Retries = 0
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: cfg.Timeout}
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.Proxy = http.ProxyFromEnvironment
+		if cfg.Proxy != nil {
+			t.Proxy = http.ProxyURL(cfg.Proxy)
+		}
+		cfg.Client = &http.Client{Timeout: cfg.Timeout, Transport: t}
 	}
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleep
