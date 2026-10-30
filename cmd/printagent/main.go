@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -26,14 +27,15 @@ var version = "0.2.0-dev"
 const usage = `printagent : relevé des imprimantes en SNMP, en lecture seule.
 
 Commandes :
-  printagent discover [options] [plage|adresse]...   trouver les imprimantes d'un réseau
-  printagent read [options] <adresse>...             relever une ou plusieurs imprimantes (JSON)
-  printagent read -replay <fichier> [adresse]        relire un relevé enregistré avec snmpwalk
-  printagent scan [options] [plage|adresse]...       trouver puis relever les imprimantes (JSON)
-  printagent run -server <url> [plage|adresse]...    relever et envoyer à la plateforme, en continu
+  printagent discover [options] [plage|adresse|nom]...   trouver les imprimantes d'un réseau
+  printagent read [options] <adresse|nom>...             relever une ou plusieurs imprimantes (JSON)
+  printagent read -replay <fichier> [adresse]            relire un relevé enregistré avec snmpwalk
+  printagent scan [options] [plage|adresse|nom]...       trouver puis relever les imprimantes (JSON)
+  printagent run -server <url> [plage|adresse|nom]...    relever et envoyer à la plateforme, en continu
   printagent version
 
-Sans plage, discover, scan et run interrogent le réseau local de la machine.
+Sans plage, discover, scan et run interrogent le réseau local de la machine. Un nom d'hôte
+(imprimante-accueil.exemple.local) est résolu à chaque passage, pour suivre une adresse qui change.
 Avec -server, read et scan envoient les relevés à la plateforme au lieu de les afficher.
 
 Exemples :
@@ -162,9 +164,20 @@ func discover(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string)
 			specs = append(specs, n.Prefix.String())
 		}
 	}
-	addrs, err := discovery.Expand(specs, df.maxHosts)
+	targets, err := discovery.Parse(specs, df.maxHosts)
 	if err != nil {
 		return nil, err
+	}
+	addrs := targets.Addrs
+	for _, name := range targets.Names {
+		a, err := discovery.Lookup(ctx, name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s : nom introuvable (%v)\n", name, err)
+			continue
+		}
+		if !slices.Contains(addrs, a) {
+			addrs = append(addrs, a)
+		}
 	}
 	fmt.Fprintf(os.Stderr, "Recherche sur %d adresse(s), avec un second passage pour les imprimantes en veille...\n", len(addrs))
 	probe := func(ctx context.Context, addr string) (discovery.Result, bool) {
@@ -239,11 +252,35 @@ func runRead(ctx context.Context, args []string) error {
 		if err := sf.validate(); err != nil {
 			return err
 		}
-		for _, addr := range addrs {
+		for _, arg := range addrs {
+			addr, err := readTarget(ctx, arg)
+			if err != nil {
+				return err
+			}
 			readings = append(readings, readOne(ctx, &sf, addr))
 		}
 	}
 	return deliver(ctx, &uf, *out, readings, !*compact)
+}
+
+// readTarget returns the IPv4 address of a printer given by address or by host name: a reading
+// always carries an address, which the platform stores.
+func readTarget(ctx context.Context, s string) (string, error) {
+	if strings.Contains(s, "/") {
+		return "", fmt.Errorf("%s : une adresse ou un nom, pas une plage (utiliser scan)", s)
+	}
+	t, err := discovery.Parse([]string{s}, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(t.Names) == 1 {
+		a, err := discovery.Lookup(ctx, t.Names[0])
+		if err != nil {
+			return "", fmt.Errorf("%s : nom introuvable (%v)", s, err)
+		}
+		return a.String(), nil
+	}
+	return t.Addrs[0].String(), nil
 }
 
 // readReplay reads a recorded walk as the printer would have answered, dated when the walk was

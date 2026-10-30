@@ -4,36 +4,59 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestExpand(t *testing.T) {
-	got, err := Expand([]string{"10.0.0.0/30", "10.0.0.9", "10.0.0.1"}, 10)
+func TestParse(t *testing.T) {
+	got, err := Parse([]string{"10.0.0.0/30", "10.0.0.9", "Imprimante-Accueil.exemple.local.", "10.0.0.1", "imprimante-accueil.exemple.local", "copieur2"}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"10.0.0.1", "10.0.0.2", "10.0.0.9"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
+	if len(got.Addrs) != len(want) {
+		t.Fatalf("got %v, want %v", got.Addrs, want)
 	}
 	for i := range want {
-		if got[i].String() != want[i] {
-			t.Errorf("address %d = %s, want %s", i, got[i], want[i])
+		if got.Addrs[i].String() != want[i] {
+			t.Errorf("address %d = %s, want %s", i, got.Addrs[i], want[i])
 		}
 	}
-
-	if one, _ := Expand([]string{"192.168.1.7/32"}, 10); len(one) != 1 || one[0].String() != "192.168.1.7" {
-		t.Errorf("/32 should give the address itself, got %v", one)
+	if len(got.Names) != 2 || got.Names[0] != "imprimante-accueil.exemple.local" || got.Names[1] != "copieur2" {
+		t.Errorf("names should be kept once, in lower case, without the final dot: %v", got.Names)
 	}
-	if _, err := Expand([]string{"10.0.0.0/16"}, 1024); !errors.Is(err, ErrTooMany) {
+
+	if one, _ := Parse([]string{"192.168.1.7/32"}, 10); len(one.Addrs) != 1 || one.Addrs[0].String() != "192.168.1.7" {
+		t.Errorf("/32 should give the address itself, got %v", one.Addrs)
+	}
+	if _, err := Parse([]string{"10.0.0.0/16"}, 1024); !errors.Is(err, ErrTooMany) {
 		t.Errorf("a /16 must be refused under the default limit, got %v", err)
 	}
-	for _, bad := range []string{"10.0.0.300", "printer.local", "fe80::1"} {
-		if _, err := Expand([]string{bad}, 10); err == nil {
-			t.Errorf("%q should be refused", bad)
+	bad := []string{"10.0.0.300", "fe80::1", "imprimante.local/24", "1234", "-copieur", "copieur-.local",
+		"copieur_1.local", "a..b", "", "copieur 1", strings.Repeat("a", 64) + ".local"}
+	for _, s := range bad {
+		if _, err := Parse([]string{s}, 10); err == nil {
+			t.Errorf("%q should be refused", s)
+		}
+	}
+}
+
+func TestExclude(t *testing.T) {
+	ex, err := ParseExclude([]string{"10.0.0.8/29", "10.0.0.20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{"10.0.0.7": false, "10.0.0.8": true, "10.0.0.15": true, "10.0.0.20": true, "10.0.0.21": false} {
+		if got := Excluded(netip.MustParseAddr(addr), ex); got != want {
+			t.Errorf("Excluded(%s) = %v", addr, got)
+		}
+	}
+	for _, s := range []string{"imprimante.local", "fe80::1", "10.0.0.300"} {
+		if _, err := ParseExclude([]string{s}); err == nil {
+			t.Errorf("exclusion %q should be refused", s)
 		}
 	}
 }
@@ -62,7 +85,8 @@ func TestLocalNetworks(t *testing.T) {
 func TestDiscover(t *testing.T) {
 	defer func(d time.Duration) { wakeDelay = d }(wakeDelay)
 	wakeDelay = 0
-	addrs, _ := Expand([]string{"10.0.0.0/28"}, 100)
+	targets, _ := Parse([]string{"10.0.0.0/28"}, 100)
+	addrs := targets.Addrs
 	var inFlight, peak int32
 	probe := func(_ context.Context, addr string) (Result, bool) {
 		n := atomic.AddInt32(&inFlight, 1)
@@ -94,7 +118,8 @@ func TestDiscover(t *testing.T) {
 func TestDiscoverWakesSleepingPrinters(t *testing.T) {
 	defer func(d time.Duration) { wakeDelay = d }(wakeDelay)
 	wakeDelay = 50 * time.Millisecond
-	addrs, _ := Expand([]string{"10.0.0.0/29"}, 100)
+	targets, _ := Parse([]string{"10.0.0.0/29"}, 100)
+	addrs := targets.Addrs
 	var mu sync.Mutex
 	probes := map[string][]time.Time{}
 	probe := func(_ context.Context, addr string) (Result, bool) {

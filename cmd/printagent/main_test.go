@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,5 +45,20 @@ func TestReadReplay(t *testing.T) {
 	}
 	if _, err := readReplay(loose, nil, true); err == nil {
 		t.Error("a replay without the address of its printer should not be sent")
+	}
+}
+
+func TestReadTarget(t *testing.T) {
+	ctx := context.Background()
+	if got, err := readTarget(ctx, "192.0.2.10"); err != nil || got != "192.0.2.10" {
+		t.Errorf("an address is read as is: %q %v", got, err)
+	}
+	if got, err := readTarget(ctx, "localhost"); err != nil || got != "127.0.0.1" {
+		t.Errorf("a name is read at its IPv4 address: %q %v", got, err)
+	}
+	for _, bad := range []string{"192.0.2.0/24", "fe80::1", "copieur_1"} {
+		if _, err := readTarget(ctx, bad); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
 	}
 }
