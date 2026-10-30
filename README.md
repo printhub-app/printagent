@@ -19,9 +19,11 @@ status, and sends them to a print fleet monitoring platform.
     of Epson printers
 - It never reads `sysContact`, print jobs, user names or anything outside printers.
 - Its only other traffic is the upload of readings to the platform, when a server is given: an
-  HTTPS POST carrying the token of the agent (see below).
-- One static binary per platform, no runtime to install. Single external dependency:
-  [gosnmp](https://github.com/gosnmp/gosnmp).
+  HTTPS POST carrying the token of the agent, directly or through a proxy (see below). Host names
+  given as targets are resolved through the DNS of the machine.
+- One static binary per platform, no runtime to install. Two external dependencies:
+  [gosnmp](https://github.com/gosnmp/gosnmp), and [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys),
+  maintained by the Go team, for the Windows service.
 
 ## Usage
 
@@ -29,10 +31,13 @@ status, and sends them to a print fleet monitoring platform.
 printagent discover                                # scan the machine's own network(s)
 printagent discover 192.168.1.0/24                 # find SNMP devices, flag printers
 printagent read 192.168.1.50                       # read one printer, JSON on stdout
+printagent read copier-lobby.example.local         # a printer known by its host name
 printagent scan -o reading.json 192.168.1.0/24     # discover, then read every printer
 printagent read -replay walk.snmpwalk 192.168.1.50 # read from a recorded walk instead of a printer
 printagent scan -server https://printhub.example.com 192.168.1.0/24   # read, then send
 printagent run -server https://printhub.example.com 192.168.1.0/24    # read and send every 15 min
+printagent run -archive-days 7 192.168.1.0/24                          # read every 15 min, keep the files
+printagent service install                                             # run as a service (see below)
 ```
 
 Options: `-community`, `-snmp-version 1|2c|3`, `-port`, `-timeout`, `-retries`, and for discovery
@@ -40,6 +45,12 @@ Options: `-community`, `-snmp-version 1|2c|3`, `-port`, `-timeout`, `-retries`, 
 (1 second). SNMPv3: `-v3-user`,
 `-v3-level`, `-v3-auth`, `-v3-priv`, with passwords taken from `PRINTAGENT_V3_AUTH_PASS` and
 `PRINTAGENT_V3_PRIV_PASS` so they never appear in the shell history.
+
+Targets are IPv4 addresses, CIDR ranges and host names. A host name is resolved to its IPv4
+address each time it is queried, so a printer whose address changes (DHCP) is still found; it is
+never expanded as a range. Without targets, the agent queries the local networks of the machine (a
+network larger than `-max-hosts` is narrowed to the /24 of the machine). `run` and `service install`
+take `-exclude` for addresses and ranges to leave out.
 
 Discovery probes the addresses that stayed silent a second time, at least 10 seconds after it
 started: a printer in sleep mode can answer its first request too late, and that request wakes it
@@ -59,6 +70,126 @@ where it would replace the address of the printer.
 A reading with no model, serial number or counter (the printer stopped answering, or the walk was
 cut short) carries a warning saying it is incomplete.
 
+## Running unattended
+
+`run` and the service run the same loop:
+
+- **Discovery** at start, then every discover interval (4 hours for the service; for `run`, the
+  value of `-interval` unless `-discover-interval` is given). When it finds nothing, as when the
+  network is not up yet after a boot, it comes back at the next reading rather than hours later.
+- **Readings** of the printers found, at start, then every read interval (1 hour for the service,
+  `-interval` for `run`). A reading costs a few dozen SNMP packets per printer. Host names are
+  resolved again at each reading; a name that does not resolve is logged and skipped for the round.
+- **Archive**: each round is written as `readings/YYYYMMDD-HHMMSS.json` (local time) in the data
+  directory, in the same JSON as `scan -o`, and removed after the archive days (30 for the
+  service; none for `run` unless `-archive-days` is given). It works without a platform: that is
+  how a site test runs before the platform is hosted, by collecting the folder.
+- **Queue**: with a platform, each round goes to `queue/` in the data directory, then the queue is
+  sent, oldest first. What the platform did not take stays on disk, in order, for the next round,
+  across restarts. Past 50,000 readings or 200 MB, the oldest files are dropped, with a line in the
+  log.
+- A refused token stops the agent: waiting will not fix it. As a service, it then exits with code
+  3, which neither Windows nor systemd restarts. An invalid config file does the same.
+
+## Running as a service
+
+`printagent service install` takes the options of `run` with service defaults (`-read-interval 1h`,
+`-discover-interval 4h`, `-archive-days 30`), checks them, writes the config file, stores the token
+and the passwords in separate private files, copies the program to its system folder, registers the
+service and starts it. Then:
+
+```
+printagent service status      # state, settings, archived rounds, queue, last line of the log
+printagent service stop
+printagent service start
+printagent service uninstall   # stops and removes the service; its files stay
+printagent service run         # what the service starts; also runs in a terminal to try a config
+```
+
+The token comes from `PRINTAGENT_TOKEN` or `-token-file`, the SNMPv3 passwords from
+`PRINTAGENT_V3_AUTH_PASS` and `PRINTAGENT_V3_PRIV_PASS`, the proxy password from
+`PRINTAGENT_PROXY_PASS`: never from the command line. Without `-server`, readings are only archived.
+To change a setting, edit the config file and restart the service, or uninstall and install again.
+
+**Windows** (administrator PowerShell, `printagent-windows-amd64.exe`): the program is copied to
+`%ProgramFiles%\printagent\printagent.exe`, and its files go to `%ProgramData%\printagent`, a folder
+restricted to SYSTEM and the administrators since it holds the token. The service `printagent` runs
+as LocalSystem, starts automatically (delayed, after the other services), and Windows restarts it 1
+minute after a crash, 1 minute after a second one, then 5 minutes after each later one, counting
+again after a day without crash. `sc query printagent` and `services.msc` show it too.
+
+**Linux** (`sudo`, systemd): the program is copied to `/usr/local/bin/printagent`, the config and
+secrets go to `/etc/printagent` (mode 0700), the log, archive and queue to `/var/lib/printagent`.
+The unit `/etc/systemd/system/printagent.service` is enabled and started:
+
+```
+[Service]
+ExecStart=/usr/local/bin/printagent service run -config /etc/printagent/config.json -data /var/lib/printagent
+Restart=always
+RestartSec=60
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/printagent
+```
+
+It starts after `network-online.target`. Its output also goes to `journalctl -u printagent`.
+
+On macOS, `service run` works (files in `~/Library/Application Support/printagent`), but there is no
+install.
+
+### Files
+
+| File | Content |
+| --- | --- |
+| `config.json` | Settings, below |
+| `token`, `v3-auth-pass`, `v3-priv-pass`, `proxy-pass` | Secrets, next to `config.json`, readable by the service only |
+| `printagent.log` (and `.1` to `.3`) | Log, rotated at 5 MB |
+| `readings/YYYYMMDD-HHMMSS.json` | One file per round, same JSON as `scan -o` |
+| `queue/` | Readings the platform has not received yet |
+
+### Config file
+
+```json
+{
+  "targets": ["192.168.1.0/24", "copier-lobby.example.local"],
+  "exclude": ["192.168.1.1"],
+  "snmp": { "version": "2c", "community": "public", "port": 161, "timeout": "3s", "retries": 1 },
+  "discovery": { "concurrency": 16, "rate": 50, "maxHosts": 1024, "probeTimeout": "1s" },
+  "server": "https://printhub.example.com",
+  "proxy": "http://agent@proxy.example.com:3128",
+  "readInterval": "1h",
+  "discoverInterval": "4h",
+  "archiveDays": 30
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `targets` | `[]` | Addresses, ranges and host names; empty for the local networks |
+| `exclude` | `[]` | Addresses and ranges left out |
+| `snmp` | as above | Also `v3User`, `v3Level`, `v3Auth`, `v3Priv` with `"version": "3"` |
+| `discovery` | as above | Same as the discovery options |
+| `server` | none | The platform; without it, readings are only archived |
+| `proxy` | none | Proxy for the upload, see below |
+| `allowHTTP` | `false` | Accept a platform in plain HTTP, on a test network |
+| `readInterval` | `"1h"` | Between two readings, 1 minute to 168 hours |
+| `discoverInterval` | `"4h"` | Between two discoveries, at least `readInterval` |
+| `archiveDays` | `30` | Days each round is kept; 0 for none, with a `server` only |
+
+A setting left out keeps its default; an unknown setting is refused, as a likely typo.
+
+### Proxy
+
+`-proxy` (or `PRINTAGENT_PROXY`, or `proxy` in the config file) takes an `http`, `https` or
+`socks5` address, with an optional user. Its password comes from `PRINTAGENT_PROXY_PASS` (stored as
+`proxy-pass` by `service install`) and is refused inside the address. Without the setting, the proxy
+of the environment (`HTTPS_PROXY`, `NO_PROXY`) still applies. Only the upload goes through the
+proxy: SNMP stays on the local network. Proxies that require Windows authentication (NTLM,
+Kerberos) are not supported yet.
+
 ## Sending readings to the platform
 
 With `-server` (or `PRINTAGENT_SERVER`), `read` and `scan` post their readings to
@@ -73,8 +204,9 @@ does it in a loop every `-interval` (15 minutes by default), until stopped.
   `-allow-http` on a test network.
 - Readings go in batches of 200 with the agent version, host name and system. A network error, a
   server error or a "too many requests" answer is retried three times (after 2, 4 and 8 seconds,
-  or the `Retry-After` delay); a refused token stops at once. In `run` mode, readings that could
-  not be sent are kept in memory (5,000 at most) and sent with the next round.
+  or the `Retry-After` delay); a refused token stops at once. In `run` mode and as a service,
+  readings that could not be sent wait in the queue on disk (`-data`, by default the configuration
+  folder of the user for `run`) and go with the next round.
 - The platform answers with the number of readings accepted and refused, and why: the agent prints
   it on the error output.
 
