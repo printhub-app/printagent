@@ -21,6 +21,7 @@ import (
 	"printagent/internal/config"
 	"printagent/internal/discovery"
 	"printagent/internal/printer"
+	"printagent/internal/service"
 	"printagent/internal/snmp"
 	"printagent/internal/store"
 	"printagent/internal/upload"
@@ -36,6 +37,8 @@ Commandes :
   printagent read -replay <fichier> [adresse]            relire un relevé enregistré avec snmpwalk
   printagent scan [options] [plage|adresse|nom]...       trouver puis relever les imprimantes (JSON)
   printagent run [options] [plage|adresse|nom]...        relever en continu, envoyer et garder les relevés
+  printagent service install|uninstall|start|stop|status|run
+                                                         l'agent en service Windows ou Linux (printagent service -h)
   printagent version
 
 Sans plage, discover, scan et run interrogent le réseau local de la machine. Un nom d'hôte
@@ -79,6 +82,8 @@ func main() {
 		err = runScan(ctx, args)
 	case "run":
 		err = runLoop(ctx, args)
+	case "service":
+		err = runServiceCmd(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -89,6 +94,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "erreur :", err)
+		if errors.As(err, new(fatalError)) {
+			os.Exit(service.ExitFatal)
+		}
 		os.Exit(1)
 	}
 }

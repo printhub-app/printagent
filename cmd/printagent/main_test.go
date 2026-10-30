@@ -4,8 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"printagent/internal/config"
 )
 
 func writeWalk(t *testing.T, path string, modified time.Time) {
@@ -60,5 +63,47 @@ func TestReadTarget(t *testing.T) {
 		if _, err := readTarget(ctx, bad); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
+	}
+}
+
+func TestCheckV3Passwords(t *testing.T) {
+	v3 := func(level string) config.SNMP { return config.SNMP{Version: "3", V3User: "agent", V3Level: level} }
+	cases := []struct {
+		snmp config.SNMP
+		sec  secrets
+		ok   bool
+	}{
+		{config.SNMP{Version: "2c"}, secrets{}, true},
+		{v3("noAuthNoPriv"), secrets{}, true},
+		{v3("authNoPriv"), secrets{}, false},
+		{v3("authNoPriv"), secrets{v3Auth: "a"}, true},
+		{v3("authPriv"), secrets{v3Auth: "a"}, false},
+		{v3(""), secrets{v3Auth: "a", v3Priv: "p"}, true},
+	}
+	for i, c := range cases {
+		if err := checkV3Passwords(c.snmp, c.sec); (err == nil) != c.ok {
+			t.Errorf("case %d: %v", i, err)
+		}
+	}
+}
+
+func TestRunConfigured(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	ctx := context.Background()
+	if err := runConfigured(ctx, path, dir); err == nil || !strings.Contains(err.Error(), "service install") {
+		t.Errorf("a missing config should say how to create it: %v", err)
+	}
+	cfg := config.Default()
+	cfg.ReadInterval = config.Duration(30 * time.Second)
+	config.Save(path, cfg)
+	if err := runConfigured(ctx, path, dir); err == nil || !strings.Contains(err.Error(), "readInterval") {
+		t.Errorf("an invalid config should be refused and named: %v", err)
+	}
+	cfg = config.Default()
+	cfg.Server = "https://printhub.exemple.fr"
+	config.Save(path, cfg)
+	if err := runConfigured(ctx, path, dir); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "token")) {
+		t.Errorf("a missing token should name its file: %v", err)
 	}
 }

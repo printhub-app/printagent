@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,6 +145,16 @@ func (q *Queue) Len() (int, error) {
 		total += f.readings
 	}
 	return total, err
+}
+
+// QueueLen counts the readings waiting in the queue in dir, without opening it: the service may be
+// writing to it at the same time.
+func QueueLen(dir string) (int, error) {
+	n, err := (&Queue{dir: dir}).Len()
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	return n, err
 }
 
 // Drain sends the queued files, oldest first, and removes each one the platform took. It stops at
