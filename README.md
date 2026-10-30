@@ -89,7 +89,8 @@ cut short) carries a warning saying it is incomplete.
   across restarts. Past 50,000 readings or 200 MB, the oldest files are dropped, with a line in the
   log.
 - A refused token stops the agent: waiting will not fix it. As a service, it then exits with code
-  3, which neither Windows nor systemd restarts. An invalid config file does the same.
+  3, which neither Windows nor systemd restarts; under launchd, which would, it exits 0 instead,
+  after writing the reason in the log. An invalid config file does the same.
 
 ## Running as a service
 
@@ -137,8 +138,51 @@ ReadWritePaths=/var/lib/printagent
 
 It starts after `network-online.target`. Its output also goes to `journalctl -u printagent`.
 
-On macOS, `service run` works (files in `~/Library/Application Support/printagent`), but there is no
-install.
+**Raspberry Pi**: Raspberry Pi OS is Debian with systemd, so the Linux service applies. Take
+`printagent-linux-arm64` on a 64-bit Raspberry Pi OS and `printagent-linux-arm` on a 32-bit one, on
+every model: the arm binary is built for ARMv6, so it runs on the first Raspberry Pi and the Pi Zero
+as well as on the later ones. `dpkg --print-architecture` tells which: `arm64` or `armhf`.
+
+**macOS** (`sudo`, launchd, `printagent-darwin-arm64` or `printagent-darwin-amd64`): the program is
+copied to `/usr/local/bin/printagent`, and the config, secrets, log, archive and queue go to
+`/Library/Application Support/printagent`, for root only (mode 0700). The job
+`/Library/LaunchDaemons/printagent.plist`, labelled `printagent`, is loaded in the system domain
+(`launchctl bootstrap system`), where it runs as root:
+
+```xml
+<key>ProgramArguments</key>
+<array>
+	<string>/usr/local/bin/printagent</string>
+	<string>service</string>
+	<string>run</string>
+	<string>-config</string>
+	<string>/Library/Application Support/printagent/config.json</string>
+	<string>-data</string>
+	<string>/Library/Application Support/printagent</string>
+</array>
+<key>RunAtLoad</key>
+<true/>
+<key>KeepAlive</key>
+<dict>
+	<key>SuccessfulExit</key>
+	<false/>
+</dict>
+<key>ThrottleInterval</key>
+<integer>60</integer>
+<key>ExitTimeOut</key>
+<integer>20</integer>
+```
+
+It starts at boot, and launchd starts it again when it ends with an error or on a signal, as after a
+crash or a `kill -9`: at once if it had run for a minute, otherwise a minute after its last start.
+launchd has no equivalent of `RestartPreventExitStatus`, hence the exit status 0 after a fatal
+error, which launchd leaves alone; the agent then stays stopped until `service start` or the next
+boot, as it does after a `kill -TERM` that does not come from `service stop`. `service stop`
+unloads the job (`launchctl bootout`), since launchd would start a killed agent again; the job stays
+in `/Library/LaunchDaemons` and starts again at the next boot, as a stopped service on Windows or
+Linux. `launchctl print system/printagent` shows it too. macOS may list it in System Settings,
+General, Login Items & Extensions, where it has to stay allowed to run in the background. With
+FileVault, it starts only once the disk is unlocked at boot.
 
 ### Files
 
@@ -235,7 +279,7 @@ Strings that are not valid UTF-8 are read as Latin-1, or as CP850 when they cont
 
 ```
 make test
-make dist        # static binaries for macOS, Linux (amd64, arm64, armv7) and Windows in dist/
+make dist        # static binaries for macOS, Linux (amd64, arm64, arm for ARMv6 and later) and Windows in dist/
 ```
 
 ## License
