@@ -661,7 +661,11 @@ func report(res upload.Result) {
 	if res.Sent == 0 && len(res.Errors) == 0 {
 		return
 	}
-	logf("Envoyé à la plateforme : %d relevé(s), %d accepté(s), %d refusé(s).", res.Sent, res.Accepted, res.Rejected)
+	line := fmt.Sprintf("Envoyé à la plateforme : %d relevé(s), %d accepté(s), %d refusé(s)", res.Sent, res.Accepted, res.Rejected)
+	if res.Ignored > 0 {
+		line += fmt.Sprintf(", %d ignoré(s) (numéro de série sur liste noire)", res.Ignored)
+	}
+	logf("%s.", line)
 	for i, e := range res.Errors {
 		if i == 10 {
 			logf("  ... et %d autre(s).", len(res.Errors)-10)

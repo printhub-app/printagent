@@ -49,7 +49,10 @@ type Result struct {
 	Sent     int
 	Accepted int
 	Rejected int
-	Errors   []ItemError
+	// Ignored readings are set aside by the platform, the serial number of their printer being
+	// blacklisted: neither accepted nor in Errors.
+	Ignored int
+	Errors  []ItemError
 }
 
 // ItemError is a reading the platform refused, with its index in the slice given to Send.
@@ -131,6 +134,7 @@ func Send(ctx context.Context, cfg Config, readings []printer.Reading) (Result, 
 		res.Sent += n
 		res.Accepted += reply.Accepted
 		res.Rejected += reply.Rejected
+		res.Ignored += reply.Ignored
 		for _, e := range reply.Errors {
 			res.Errors = append(res.Errors, ItemError{Index: start + e.Index, Message: e.Message})
 		}
@@ -191,9 +195,11 @@ func encode(version string, batch []printer.Reading) ([]byte, int, error) {
 }
 
 type reply struct {
-	Accepted int         `json:"accepted"`
-	Rejected int         `json:"rejected"`
-	Errors   []ItemError `json:"errors"`
+	Accepted int `json:"accepted"`
+	Rejected int `json:"rejected"`
+	// Ignored is missing from the answers of older platforms, which ignore nothing: 0.
+	Ignored int         `json:"ignored"`
+	Errors  []ItemError `json:"errors"`
 }
 
 type retryable struct {

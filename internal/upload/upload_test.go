@@ -115,6 +115,30 @@ func TestSendInBatches(t *testing.T) {
 	}
 }
 
+func TestIgnoredReadings(t *testing.T) {
+	var mu sync.Mutex
+	answers := []string{
+		`{"received":2,"accepted":1,"rejected":0,"ignored":1,"errors":[]}`,
+		`{"received":2,"accepted":2,"rejected":0,"errors":[]}`, // an older platform does not say
+		`{"received":1,"accepted":0,"rejected":0,"ignored":1,"errors":[]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write([]byte(answers[0]))
+		answers = answers[1:]
+	}))
+	defer srv.Close()
+	cfg := Config{Endpoint: srv.URL + endpointPath, Token: "pha_test_token", BatchSize: 2}
+	res, err := Send(context.Background(), cfg, readings(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sent != 5 || res.Accepted != 3 || res.Rejected != 0 || res.Ignored != 2 || len(res.Errors) != 0 {
+		t.Errorf("ignored readings should add up over the batches, as 0 when the platform does not say: %+v", res)
+	}
+}
+
 func TestRetriesWhenThePlatformIsDown(t *testing.T) {
 	platform := &fakePlatform{statuses: []int{http.StatusServiceUnavailable, http.StatusTooManyRequests}}
 	cfg, waits := config(t, platform)

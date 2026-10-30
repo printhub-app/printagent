@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"printagent/internal/config"
+	"printagent/internal/upload"
 )
 
 func writeWalk(t *testing.T, path string, modified time.Time) {
@@ -105,5 +107,22 @@ func TestRunConfigured(t *testing.T) {
 	config.Save(path, cfg)
 	if err := runConfigured(ctx, path, dir); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "token")) {
 		t.Errorf("a missing token should name its file: %v", err)
+	}
+}
+
+func TestReport(t *testing.T) {
+	var out bytes.Buffer
+	logOut = &out
+	t.Cleanup(func() { logOut = os.Stderr })
+	report(upload.Result{Sent: 3, Accepted: 2, Ignored: 1})
+	report(upload.Result{Sent: 2, Accepted: 1, Rejected: 1, Errors: []upload.ItemError{{Index: 1, Message: "collectedAt : date dans le futur"}}})
+	for _, want := range []string{
+		" Envoyé à la plateforme : 3 relevé(s), 2 accepté(s), 0 refusé(s), 1 ignoré(s) (numéro de série sur liste noire).\n",
+		" Envoyé à la plateforme : 2 relevé(s), 1 accepté(s), 1 refusé(s).\n",
+		" relevé 2 refusé : collectedAt : date dans le futur\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the log should hold %q:\n%s", want, out.String())
+		}
 	}
 }

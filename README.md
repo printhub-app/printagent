@@ -251,8 +251,9 @@ does it in a loop every `-interval` (15 minutes by default), until stopped.
   or the `Retry-After` delay); a refused token stops at once. In `run` mode and as a service,
   readings that could not be sent wait in the queue on disk (`-data`, by default the configuration
   folder of the user for `run`) and go with the next round.
-- The platform answers with the number of readings accepted and refused, and why: the agent prints
-  it on the error output.
+- The platform answers with the number of readings accepted and refused, and why, and of those it
+  ignored because the serial number of the printer is blacklisted: the agent prints it on the error
+  output. A platform that does not count ignored readings has none.
 
 ## What the vendor objects add
 
