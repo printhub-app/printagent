@@ -166,7 +166,7 @@ func discover(ctx context.Context, sf *snmpFlags, df *scanFlags, specs []string)
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(os.Stderr, "Recherche sur %d adresse(s)...\n", len(addrs))
+	fmt.Fprintf(os.Stderr, "Recherche sur %d adresse(s), avec un second passage pour les imprimantes en veille...\n", len(addrs))
 	probe := func(ctx context.Context, addr string) (discovery.Result, bool) {
 		c, err := snmp.Dial(ctx, sf.config(addr, df.probeTimeout, 0))
 		if err != nil {

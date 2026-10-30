@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestExpand(t *testing.T) {
@@ -58,6 +60,8 @@ func TestLocalNetworks(t *testing.T) {
 }
 
 func TestDiscover(t *testing.T) {
+	defer func(d time.Duration) { wakeDelay = d }(wakeDelay)
+	wakeDelay = 0
 	addrs, _ := Expand([]string{"10.0.0.0/28"}, 100)
 	var inFlight, peak int32
 	probe := func(_ context.Context, addr string) (Result, bool) {
@@ -85,4 +89,37 @@ func TestDiscover(t *testing.T) {
 		t.Errorf("%d probes ran at once, limit is 3", peak)
 	}
 	_ = netip.Addr{}
+}
+
+func TestDiscoverWakesSleepingPrinters(t *testing.T) {
+	defer func(d time.Duration) { wakeDelay = d }(wakeDelay)
+	wakeDelay = 50 * time.Millisecond
+	addrs, _ := Expand([]string{"10.0.0.0/29"}, 100)
+	var mu sync.Mutex
+	probes := map[string][]time.Time{}
+	probe := func(_ context.Context, addr string) (Result, bool) {
+		mu.Lock()
+		probes[addr] = append(probes[addr], time.Now())
+		n := len(probes[addr])
+		mu.Unlock()
+		// 10.0.0.2 is awake, 10.0.0.4 is asleep and only answers once woken by the first probe.
+		if addr == "10.0.0.2" || (addr == "10.0.0.4" && n > 1) {
+			return Result{Address: addr, Printer: true}, true
+		}
+		return Result{}, false
+	}
+	start := time.Now()
+	got := Discover(context.Background(), addrs, 4, 0, probe)
+	if len(got) != 2 || got[0].Address != "10.0.0.2" || got[1].Address != "10.0.0.4" {
+		t.Errorf("got %+v", got)
+	}
+	if n := len(probes["10.0.0.2"]); n != 1 {
+		t.Errorf("an address that answered was probed %d times", n)
+	}
+	if n := len(probes["10.0.0.6"]); n != 2 {
+		t.Errorf("a silent address was probed %d times, want 2", n)
+	}
+	if p := probes["10.0.0.4"]; len(p) != 2 || p[1].Sub(start) < wakeDelay {
+		t.Errorf("the second probe must come at least %v after the start: %v", wakeDelay, p)
+	}
 }

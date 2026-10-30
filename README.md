@@ -36,9 +36,15 @@ printagent run -server https://printhub.example.com 192.168.1.0/24    # read and
 ```
 
 Options: `-community`, `-snmp-version 1|2c|3`, `-port`, `-timeout`, `-retries`, and for discovery
-`-concurrency` (16), `-rate` (50 addresses per second) and `-max-hosts` (1024). SNMPv3: `-v3-user`,
+`-concurrency` (16), `-rate` (50 addresses per second), `-max-hosts` (1024) and `-probe-timeout`
+(1 second). SNMPv3: `-v3-user`,
 `-v3-level`, `-v3-auth`, `-v3-priv`, with passwords taken from `PRINTAGENT_V3_AUTH_PASS` and
 `PRINTAGENT_V3_PRIV_PASS` so they never appear in the shell history.
+
+Discovery probes the addresses that stayed silent a second time, at least 10 seconds after it
+started: a printer in sleep mode can answer its first request too late, and that request wakes it
+up. On a network with many empty addresses, discovery takes about twice as long (2 minutes for a
+/22).
 
 Requests wait 3 seconds by default. When a printer does not answer GETBULK in time (some Brother
 models never do, some HP answer too slowly for large tables), the agent goes on with GETNEXT, one
