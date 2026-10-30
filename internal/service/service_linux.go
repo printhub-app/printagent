@@ -13,12 +13,13 @@ import (
 
 const unitPath = "/etc/systemd/system/printagent.service"
 
-// Supported checks that systemd runs the machine.
+// Supported checks that systemd runs the machine, and that the program runs as root, before install
+// writes anything.
 func Supported() error {
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
 		return errors.New("service : systemd introuvable sur cette machine ; faire lancer printagent service run par le système de démarrage en place")
 	}
-	return nil
+	return needRoot()
 }
 
 // IsService is false: under systemd, the agent runs as in a terminal, its output going to the
@@ -89,11 +90,19 @@ func Status() (string, error) {
 	active, _ := exec.Command("systemctl", "is-active", Name).Output()
 	enabled, _ := exec.Command("systemctl", "is-enabled", Name).Output()
 	a := strings.TrimSpace(string(active))
+	if a == "activating" {
+		// After a crash, systemd waits RestartSec in this state too.
+		sub, _ := exec.Command("systemctl", "show", "-p", "SubState", "--value", Name).Output()
+		if strings.TrimSpace(string(sub)) == "auto-restart" {
+			a = "auto-restart"
+		}
+	}
 	state, ok := map[string]string{
 		"active":       "en marche",
 		"inactive":     "arrêté",
 		"failed":       "arrêté après une erreur (voir le journal)",
 		"activating":   "en cours de démarrage",
+		"auto-restart": "redémarrage dans moins d'une minute",
 		"deactivating": "en cours d'arrêt",
 	}[a]
 	if !ok {
