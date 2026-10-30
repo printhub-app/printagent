@@ -272,25 +272,21 @@ type Paths struct {
 	Bin    string // where install copies the executable
 }
 
-// DefaultPaths are the usual places of each system: %ProgramData%\printagent on Windows, /etc and
-// /var/lib on Linux. On macOS, used for tests only, everything stays in the folder of the user.
+// DefaultPaths are the usual places of each system: %ProgramData%\printagent on Windows,
+// /Library/Application Support/printagent on macOS, /etc and /var/lib on Linux.
 func DefaultPaths() Paths {
-	return defaultPaths(runtime.GOOS, os.Getenv, os.UserConfigDir)
+	return defaultPaths(runtime.GOOS, os.Getenv)
 }
 
-func defaultPaths(goos string, getenv func(string) string, userConfigDir func() (string, error)) Paths {
+func defaultPaths(goos string, getenv func(string) string) Paths {
 	switch goos {
 	case "windows":
 		data := winPath(getenv("ProgramData"), `C:\ProgramData`) + `\printagent`
 		bin := winPath(getenv("ProgramFiles"), `C:\Program Files`) + `\printagent\printagent.exe`
 		return Paths{Config: data + `\config.json`, Data: data, Bin: bin}
 	case "darwin":
-		dir, err := userConfigDir()
-		if err != nil {
-			dir = "."
-		}
-		dir = filepath.Join(dir, "printagent")
-		return Paths{Config: filepath.Join(dir, "config.json"), Data: dir}
+		const dir = "/Library/Application Support/printagent"
+		return Paths{Config: dir + "/config.json", Data: dir, Bin: "/usr/local/bin/printagent"}
 	default:
 		return Paths{Config: "/etc/printagent/config.json", Data: "/var/lib/printagent", Bin: "/usr/local/bin/printagent"}
 	}

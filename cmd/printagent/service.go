@@ -19,8 +19,8 @@ import (
 	"printagent/internal/store"
 )
 
-const serviceUsage = `printagent service : l'agent en service Windows ou Linux (systemd), qui démarre avec la machine
-et redémarre seul après un plantage.
+const serviceUsage = `printagent service : l'agent en service Windows, macOS (launchd) ou Linux (systemd), qui démarre
+avec la machine et redémarre seul après un plantage.
 
   printagent service install [options] [plage|adresse|nom]...   écrire la configuration, installer et démarrer
   printagent service uninstall                                   arrêter et retirer le service (les relevés restent)
@@ -36,10 +36,14 @@ PRINTAGENT_V3_PRIV_PASS, PRINTAGENT_PROXY_PASS) sont rangés à part, lisibles p
 
 Windows : PowerShell en administrateur. Programme dans %ProgramFiles%\printagent, configuration,
 journal (printagent.log) et relevés (readings) dans %ProgramData%\printagent.
+macOS : sudo. Programme dans /usr/local/bin, configuration, journal et relevés dans
+/Library/Application Support/printagent.
 Linux : sudo. Configuration dans /etc/printagent, journal et relevés dans /var/lib/printagent.
 `
 
-// fatalError ends "service run" with service.ExitFatal, which systemd does not restart.
+// fatalError ends "service run" with service.ExitFatal, which systemd does not restart. Under
+// launchd, service.Run ends a fatal error of the agent with status 0 instead; an error before the
+// log is open (data folder, log file) still ends with ExitFatal, which launchd retries every minute.
 type fatalError struct{ error }
 
 func (e fatalError) Unwrap() error { return e.error }
@@ -196,8 +200,11 @@ func serviceUninstall(args []string) error {
 	if err := service.Uninstall(); err != nil {
 		return err
 	}
-	fmt.Printf("Service printagent retiré. Ses fichiers restent dans %s et %s : les supprimer à la main au besoin.\n",
-		filepath.Dir(*cfgPath), *dataDir)
+	dirs := filepath.Dir(*cfgPath)
+	if dirs != *dataDir {
+		dirs += " et " + *dataDir
+	}
+	fmt.Printf("Service printagent retiré. Ses fichiers restent dans %s : les supprimer à la main au besoin.\n", dirs)
 	return nil
 }
 

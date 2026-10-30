@@ -1,8 +1,10 @@
-// Package service installs the agent as a Windows service or a systemd unit, so that it starts with
-// the machine and comes back after a crash.
+// Package service installs the agent as a Windows service, a launchd daemon or a systemd unit, so
+// that it starts with the machine and comes back after a crash.
 package service
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +19,8 @@ const (
 	DisplayName = "printagent"
 	Description = "Relève en SNMP, en lecture seule, les compteurs et les consommables des imprimantes du réseau."
 	// ExitFatal ends the agent on purpose (refused token, invalid configuration). Neither Windows
-	// nor systemd restarts it then: a restart would fail the same way.
+	// nor systemd restarts it then: a restart would fail the same way. The launchd job restarts
+	// after any exit status but 0, so there the agent exits 0 instead (see Run in service_darwin.go).
 	ExitFatal = 3
 )
 
@@ -27,7 +30,7 @@ var RestartDelays = []time.Duration{time.Minute, time.Minute, 5 * time.Minute}
 
 const ResetPeriod = 24 * time.Hour
 
-var ErrUnsupported = errors.New("service : Windows ou Linux (systemd) seulement ; sur ce système, lancer printagent service run")
+var ErrUnsupported = errors.New("service : Windows, macOS ou Linux (systemd) seulement ; sur ce système, lancer printagent service run")
 
 // Spec is how the service runs the agent.
 type Spec struct {
@@ -70,6 +73,48 @@ func quote(s string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
 	return s
+}
+
+// Plist is the launchd job of the agent: loaded at boot from /Library/LaunchDaemons and run as
+// root, the default of the system domain. KeepAlive restarts it when it fails, a crash or a kill,
+// but not when it exits 0. ThrottleInterval keeps a minute at least between two starts, so that an
+// agent that crashes at start comes back once a minute, as with RestartSec for systemd. ExitTimeOut
+// leaves it 20 seconds to finish an SNMP request or an upload when it is stopped, as on Windows,
+// instead of the 5 seconds of launchd.
+func Plist(spec Spec) string {
+	var args strings.Builder
+	for _, a := range append([]string{spec.Exe}, spec.Args...) {
+		fmt.Fprintf(&args, "\t\t<string>%s</string>\n", xmlText(a))
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>%s</string>
+	<key>ProgramArguments</key>
+	<array>
+%s	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+</dict>
+</plist>
+`, Name, args.String())
+}
+
+func xmlText(s string) string {
+	var b bytes.Buffer
+	xml.EscapeText(&b, []byte(s))
+	return b.String()
 }
 
 // CopyExecutable puts the running program at dst, where the service runs it from, so that the

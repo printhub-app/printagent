@@ -1,9 +1,12 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,6 +29,69 @@ func TestUnitFile(t *testing.T) {
 	q := UnitFile(Spec{Exe: "/opt/agent impression/printagent", Args: []string{"-data", `/srv/a"b`}, DataDir: "/srv/agent impression"})
 	if !strings.Contains(q, `ExecStart="/opt/agent impression/printagent" -data "/srv/a\"b"`) || !strings.Contains(q, `ReadWritePaths="/srv/agent impression"`) {
 		t.Errorf("paths with spaces or quotes should be quoted:\n%s", q)
+	}
+}
+
+func TestPlist(t *testing.T) {
+	daemon := Spec{
+		Exe:     "/usr/local/bin/printagent",
+		Args:    []string{"service", "run", "-config", "/Library/Application Support/printagent/config.json", "-data", "/Library/Application Support/printagent"},
+		DataDir: "/Library/Application Support/printagent",
+	}
+	p := Plist(daemon)
+	for _, want := range []string{
+		"<key>Label</key>\n\t<string>printagent</string>\n",
+		"<array>\n\t\t<string>/usr/local/bin/printagent</string>\n\t\t<string>service</string>\n\t\t<string>run</string>\n",
+		"<string>/Library/Application Support/printagent/config.json</string>\n",
+		"<key>RunAtLoad</key>\n\t<true/>\n",
+		"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n",
+		"<key>ThrottleInterval</key>\n\t<integer>60</integer>\n",
+		"<key>ExitTimeOut</key>\n\t<integer>20</integer>\n",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the plist should hold %q:\n%s", want, p)
+		}
+	}
+	odd := Spec{Exe: "/opt/a&b/<printagent>", Args: []string{"-data", `/srv/"x" & 'y'`}}
+	if q := Plist(odd); !strings.Contains(q, "<string>/opt/a&amp;b/&lt;printagent&gt;</string>") {
+		t.Errorf("paths should be escaped:\n%s", q)
+	}
+
+	// On macOS, plutil checks the files with the property list parser of the system.
+	if _, err := exec.LookPath("plutil"); err != nil {
+		t.Log("plutil not found: checked on macOS only")
+		return
+	}
+	for _, spec := range []Spec{daemon, odd} {
+		path := filepath.Join(t.TempDir(), "printagent.plist")
+		if err := os.WriteFile(path, []byte(Plist(spec)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+			t.Fatalf("plutil -lint: %v %s", err, out)
+		}
+		out, err := exec.Command("plutil", "-convert", "json", "-o", "-", path).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var job struct {
+			Label            string
+			ProgramArguments []string
+			RunAtLoad        bool
+			KeepAlive        map[string]bool
+			ThrottleInterval int
+			ExitTimeOut      int
+		}
+		if err := json.Unmarshal(out, &job); err != nil {
+			t.Fatal(err)
+		}
+		args := append([]string{spec.Exe}, spec.Args...)
+		if job.Label != Name || !slices.Equal(job.ProgramArguments, args) || !job.RunAtLoad || job.ThrottleInterval != 60 || job.ExitTimeOut != 20 {
+			t.Errorf("plutil reads %+v", job)
+		}
+		if successfulExit, set := job.KeepAlive["SuccessfulExit"]; successfulExit || !set || len(job.KeepAlive) != 1 {
+			t.Errorf("KeepAlive should hold SuccessfulExit false only: %v", job.KeepAlive)
+		}
 	}
 }
 

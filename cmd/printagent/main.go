@@ -38,7 +38,7 @@ Commandes :
   printagent scan [options] [plage|adresse|nom]...       trouver puis relever les imprimantes (JSON)
   printagent run [options] [plage|adresse|nom]...        relever en continu, envoyer et garder les relevés
   printagent service install|uninstall|start|stop|status|run
-                                                         l'agent en service Windows ou Linux (printagent service -h)
+                                                         l'agent en service Windows, macOS ou Linux (printagent service -h)
   printagent version
 
 Sans plage, discover, scan et run interrogent le réseau local de la machine. Un nom d'hôte

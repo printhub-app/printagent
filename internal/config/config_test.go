@@ -130,18 +130,19 @@ func TestSecrets(t *testing.T) {
 
 func TestDefaultPaths(t *testing.T) {
 	env := map[string]string{"ProgramData": `D:\Donnees`, "ProgramFiles": `D:\Programmes\`}
-	w := defaultPaths("windows", func(k string) string { return env[k] }, nil)
+	w := defaultPaths("windows", func(k string) string { return env[k] })
 	if w.Config != `D:\Donnees\printagent\config.json` || w.Data != `D:\Donnees\printagent` || w.Bin != `D:\Programmes\printagent\printagent.exe` {
 		t.Errorf("windows = %+v", w)
 	}
-	if w := defaultPaths("windows", func(string) string { return "" }, nil); w.Data != `C:\ProgramData\printagent` {
+	if w := defaultPaths("windows", func(string) string { return "" }); w.Data != `C:\ProgramData\printagent` {
 		t.Errorf("windows without environment = %+v", w)
 	}
-	if l := defaultPaths("linux", nil, nil); l.Config != "/etc/printagent/config.json" || l.Data != "/var/lib/printagent" {
+	if l := defaultPaths("linux", nil); l.Config != "/etc/printagent/config.json" || l.Data != "/var/lib/printagent" {
 		t.Errorf("linux = %+v", l)
 	}
-	m := defaultPaths("darwin", nil, func() (string, error) { return "/Users/test/Library/Application Support", nil })
-	if m.Data != "/Users/test/Library/Application Support/printagent" || m.Bin != "" {
+	m := defaultPaths("darwin", nil)
+	if m.Config != "/Library/Application Support/printagent/config.json" || m.Data != "/Library/Application Support/printagent" ||
+		m.Bin != "/usr/local/bin/printagent" {
 		t.Errorf("darwin = %+v", m)
 	}
 }
