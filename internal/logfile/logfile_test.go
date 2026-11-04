@@ -42,3 +42,23 @@ func TestRotation(t *testing.T) {
 		t.Errorf("reopening should append:\n%s", data)
 	}
 }
+
+func TestByteOrderMarkOnNewFilesOnly(t *testing.T) {
+	defer func(b bool) { writeBOM = b }(writeBOM)
+	writeBOM = true
+	path := filepath.Join(t.TempDir(), "printagent.log")
+	w, err := Open(path, 1<<20, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(w, "printagent démarré\n")
+	w.Close()
+	w, _ = Open(path, 1<<20, 2)
+	fmt.Fprint(w, "suite\n")
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	if want := "\uFEFFprintagent démarré\nsuite\n"; string(data) != want {
+		t.Errorf("got %q, want %q: one mark at the start of a new file, none when appending", data, want)
+	}
+}

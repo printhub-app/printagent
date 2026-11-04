@@ -5,8 +5,16 @@ package logfile
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 )
+
+// Windows PowerShell 5.1 reads a file without a byte order mark in the ANSI code page, which turns
+// "démarré" into "dÃ©marrÃ©" (seen on a customer machine with Get-Content). So on Windows a new log file starts
+// with the UTF-8 mark.
+var writeBOM = runtime.GOOS == "windows"
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 type Writer struct {
 	mu   sync.Mutex
@@ -37,7 +45,16 @@ func (w *Writer) open() error {
 		f.Close()
 		return err
 	}
-	w.f, w.size = f, info.Size()
+	size := info.Size()
+	if size == 0 && writeBOM {
+		n, err := f.Write(utf8BOM)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		size = int64(n)
+	}
+	w.f, w.size = f, size
 	return nil
 }
 
