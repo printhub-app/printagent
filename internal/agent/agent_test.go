@@ -29,14 +29,17 @@ type world struct {
 	local     func(call int) ([]netip.Prefix, error)
 	localCall int
 	lookups   map[string][]string // answers per name, in order; "" fails; the last one repeats
-	discover  []string            // "<hour>h <addresses>"
-	reads     map[int][]string    // hour -> addresses read
+	asleep    func(addr string, hour int) bool
+	discover  []string         // "<hour>h <addresses>"
+	reads     map[int][]string // hour -> addresses read
 	sent      int
 	sendErr   error
 	logs      []string
 }
 
 func (w *world) hour() int { return int(w.now.Sub(w.start) / time.Hour) }
+
+func (w *world) isAsleep(addr string) bool { return w.asleep != nil && w.asleep(addr, w.hour()) }
 
 func (w *world) funcs() Funcs {
 	return Funcs{
@@ -60,6 +63,9 @@ func (w *world) funcs() Funcs {
 			var out []discovery.Result
 			for _, a := range addrs {
 				list = append(list, a.String())
+				if w.isAsleep(a.String()) {
+					continue
+				}
 				// 10.0.0.2 answers SNMP but is not a printer.
 				out = append(out, discovery.Result{Address: a.String(), Printer: a.String() != "10.0.0.2"})
 			}
@@ -68,7 +74,7 @@ func (w *world) funcs() Funcs {
 		},
 		Read: func(_ context.Context, addr string) printer.Reading {
 			w.reads[w.hour()] = append(w.reads[w.hour()], addr)
-			return printer.Reading{Address: addr, CollectedAt: w.now, Counters: []printer.Counter{}, Supplies: []printer.Supply{}}
+			return printer.Reading{Address: addr, CollectedAt: w.now, Reachable: !w.isAsleep(addr), Counters: []printer.Counter{}, Supplies: []printer.Supply{}}
 		},
 		Send: func(_ context.Context, rs []printer.Reading) (int, error) {
 			if w.sendErr != nil {
@@ -135,6 +141,41 @@ func TestCadencesAndHostNames(t *testing.T) {
 	}
 	if files, _ := os.ReadDir(archive); len(files) != 9 {
 		t.Errorf("one archive file per round expected, got %d", len(files))
+	}
+}
+
+func TestPrinterSilentAtDiscoveryStaysRead(t *testing.T) {
+	defer func(d time.Duration) { keepSilent = d }(keepSilent)
+	keepSilent = 6 * time.Hour
+	w, ctx := newWorld(t, 13)
+	// 10.0.0.3 sleeps through the discovery of 4h and wakes up at 6h; 10.0.0.4 is gone after 0h.
+	w.asleep = func(addr string, hour int) bool {
+		return addr == "10.0.0.3" && hour >= 4 && hour < 6 || addr == "10.0.0.4" && hour >= 1
+	}
+	targets, _ := discovery.Parse([]string{"10.0.0.1", "10.0.0.3", "10.0.0.4"}, 100)
+	s := Settings{Targets: targets, MaxHosts: 100, ReadInterval: time.Hour, DiscoverInterval: 4 * time.Hour}
+	if err := Run(ctx, s, w.funcs()); err != nil {
+		t.Fatal(err)
+	}
+	for hour, want := range map[int]string{
+		3:  "10.0.0.1 10.0.0.3 10.0.0.4",
+		4:  "10.0.0.1 10.0.0.3 10.0.0.4", // silent at the discovery of 4h, but answered within keepSilent
+		7:  "10.0.0.1 10.0.0.3 10.0.0.4",
+		8:  "10.0.0.1 10.0.0.3", // 10.0.0.4 has not answered for 8 hours
+		12: "10.0.0.1 10.0.0.3",
+	} {
+		if got := strings.Join(w.reads[hour], " "); got != want {
+			t.Errorf("read at %dh = %q, want %q", hour, got, want)
+		}
+	}
+	logs := strings.Join(w.logs, "\n")
+	for _, want := range []string{
+		"Recherche terminée : 1 imprimante(s), et 2 déjà connue(s) sans réponse, gardée(s) dans les relevés.",
+		"10.0.0.4 : aucune réponse depuis le 02/11/2026 08:00, imprimante retirée des relevés.",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log should say %q:\n%s", want, logs)
+		}
 	}
 }
 

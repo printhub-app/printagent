@@ -77,6 +77,9 @@ cut short) carries a warning saying it is incomplete.
 - **Discovery** at start, then every discover interval (4 hours for the service; for `run`, the
   value of `-interval` unless `-discover-interval` is given). When it finds nothing, as when the
   network is not up yet after a boot, it comes back at the next reading rather than hours later.
+  A printer found once stays in the readings while it has answered a discovery or a reading in the
+  last 7 days: one asleep during a discovery is still read every hour (unreachable until it wakes
+  up) instead of vanishing until the next discovery, and one removed for good leaves after a week.
 - **Readings** of the printers found, at start, then every read interval (1 hour for the service,
   `-interval` for `run`). A reading costs a few dozen SNMP packets per printer. Host names are
   resolved again at each reading; a name that does not resolve is logged and skipped for the round.

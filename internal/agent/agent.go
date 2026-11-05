@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"time"
 
 	"printagent/internal/discovery"
@@ -44,12 +45,25 @@ type Funcs struct {
 	Logf  func(format string, args ...any)
 }
 
-// found is a printer of the last discovery, with the host name it was found under, if any, so that
-// its address can follow the DNS between two discoveries.
+// found is a printer to read: the host name it was found under, if any, so that its address can
+// follow the DNS between two discoveries, and the last time it answered.
 type found struct {
 	addr netip.Addr
 	name string
+	seen time.Time
 }
+
+func (p found) label() string {
+	if p.name != "" {
+		return p.name
+	}
+	return p.addr.String()
+}
+
+// keepSilent is how long a printer found once stays in the readings without answering. A printer
+// asleep during a discovery (on a customer site, an HP M680 missed two discoveries in a row) is still read every
+// hour instead of vanishing until the next discovery; one removed for good leaves after a week.
+var keepSilent = 7 * 24 * time.Hour
 
 type runner struct {
 	s     Settings
@@ -73,7 +87,7 @@ func Run(ctx context.Context, s Settings, f Funcs) error {
 		now := f.Now()
 		if !now.Before(nextDiscover) {
 			nextDiscover = now.Add(s.DiscoverInterval)
-			if !r.discover(ctx) {
+			if !r.discover(ctx, now) {
 				// No network yet after a boot, or every printer off: look again at the next
 				// reading rather than hours later.
 				nextDiscover = now.Add(s.ReadInterval)
@@ -103,9 +117,10 @@ func Run(ctx context.Context, s Settings, f Funcs) error {
 	}
 }
 
-// discover replaces the list of printers with those that answer now, and tells whether it found
-// any. A discovery stopped halfway keeps the previous list.
-func (r *runner) discover(ctx context.Context) bool {
+// discover lists the printers that answer now, keeps the printers found before that answered within
+// keepSilent, and tells whether any printer answered. A discovery stopped halfway keeps the previous
+// list.
+func (r *runner) discover(ctx context.Context, now time.Time) bool {
 	t := r.s.Targets
 	if len(t.Addrs) == 0 && len(t.Names) == 0 {
 		nets, err := r.f.Local()
@@ -151,18 +166,37 @@ func (r *runner) discover(ctx context.Context) bool {
 		return true
 	}
 	var list []found
+	answered := map[netip.Addr]bool{}
 	for _, res := range results {
 		if a, err := netip.ParseAddr(res.Address); err == nil && res.Printer {
-			list = append(list, found{addr: a, name: names[a]})
+			list = append(list, found{addr: a, name: names[a], seen: now})
+			answered[a] = true
 		}
 	}
+	n, kept := len(list), 0
+	for _, p := range r.found {
+		if answered[p.addr] || p.name != "" && slices.ContainsFunc(list[:n], func(q found) bool { return q.name == p.name }) {
+			continue
+		}
+		if now.Sub(p.seen) >= keepSilent {
+			r.f.Logf("%s : aucune réponse depuis le %s, imprimante retirée des relevés.", p.label(), p.seen.Format("02/01/2006 15:04"))
+			continue
+		}
+		list = append(list, p)
+		kept++
+	}
+	slices.SortFunc(list, func(a, b found) int { return a.addr.Compare(b.addr) })
 	r.found = list
-	r.f.Logf("Recherche terminée : %d imprimante(s).", len(list))
-	return len(list) > 0
+	if kept > 0 {
+		r.f.Logf("Recherche terminée : %d imprimante(s), et %d déjà connue(s) sans réponse, gardée(s) dans les relevés.", n, kept)
+	} else {
+		r.f.Logf("Recherche terminée : %d imprimante(s).", n)
+	}
+	return n > 0
 }
 
-// read reads the printers of the last discovery, archives the round, then sends it with whatever
-// still waits in the queue. A round stopped halfway is still kept, but not sent.
+// read reads the printers of the list, archives the round, then sends it with whatever still waits
+// in the queue. A round stopped halfway is still kept, but not sent.
 func (r *runner) read(ctx context.Context, at time.Time) error {
 	var readings []printer.Reading
 	seen := map[netip.Addr]bool{}
@@ -189,7 +223,11 @@ func (r *runner) read(ctx context.Context, at time.Time) error {
 			continue
 		}
 		seen[p.addr] = true
-		readings = append(readings, r.f.Read(ctx, p.addr.String()))
+		reading := r.f.Read(ctx, p.addr.String())
+		if reading.Reachable {
+			p.seen = at
+		}
+		readings = append(readings, reading)
 	}
 	r.f.Logf("Relevé de %d imprimante(s).", len(readings))
 
