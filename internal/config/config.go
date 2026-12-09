@@ -265,6 +265,25 @@ func writeFile(path string, data []byte) error {
 	return nil
 }
 
+// SecureDir creates dir, or takes an existing one, and leaves it to the service account and the
+// administrators alone. An existing folder is taken only when its name says it is the agent's:
+// "-config /etc/printagent.json" or "-data C:\ProgramData" would otherwise lock the whole of /etc
+// or ProgramData away from the system.
+func SecureDir(dir string) error {
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return fmt.Errorf("%s n'est pas un dossier", dir)
+	case !strings.Contains(strings.ToLower(filepath.Base(filepath.Clean(dir))), "printagent"):
+		return fmt.Errorf("%s existe déjà et n'est pas propre à printagent : ses droits seraient restreints au service. Indiquer un dossier à part, par exemple %s",
+			dir, filepath.Join(dir, "printagent"))
+	}
+	return secureDir(dir)
+}
+
 // Paths are where the agent keeps its files when it runs as a service.
 type Paths struct {
 	Config string // the config file; the secrets sit next to it

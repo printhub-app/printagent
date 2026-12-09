@@ -8,10 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// SecureDir creates dir and gives it to SYSTEM and the administrators alone: a folder under
+// secureDir creates dir and gives it to SYSTEM and the administrators alone: a folder under
 // ProgramData is readable by every user otherwise, and this one holds the token of the agent.
 // Files created inside inherit these rights.
-func SecureDir(dir string) error {
+func secureDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

@@ -146,3 +146,20 @@ func TestDefaultPaths(t *testing.T) {
 		t.Errorf("darwin = %+v", m)
 	}
 }
+
+func TestSecureDirTakesOnlyItsOwnFolders(t *testing.T) {
+	base := t.TempDir()
+	if err := SecureDir(base); err == nil {
+		t.Error("an existing folder not named after printagent should be refused")
+	}
+	own := filepath.Join(base, "printagent")
+	if err := SecureDir(own); err != nil {
+		t.Fatalf("a new folder should be created: %v", err)
+	}
+	if err := SecureDir(own); err != nil {
+		t.Errorf("the folder of the agent should be taken again: %v", err)
+	}
+	if err := SecureDir(filepath.Join(base, "data")); err != nil {
+		t.Errorf("a new folder of any name should be created: %v", err)
+	}
+}
