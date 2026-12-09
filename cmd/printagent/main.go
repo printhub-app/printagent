@@ -17,14 +17,14 @@ import (
 	"syscall"
 	"time"
 
-	"printagent/internal/agent"
-	"printagent/internal/config"
-	"printagent/internal/discovery"
-	"printagent/internal/printer"
-	"printagent/internal/service"
-	"printagent/internal/snmp"
-	"printagent/internal/store"
-	"printagent/internal/upload"
+	"github.com/printhub-app/printagent/internal/agent"
+	"github.com/printhub-app/printagent/internal/config"
+	"github.com/printhub-app/printagent/internal/discovery"
+	"github.com/printhub-app/printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/service"
+	"github.com/printhub-app/printagent/internal/snmp"
+	"github.com/printhub-app/printagent/internal/store"
+	"github.com/printhub-app/printagent/internal/upload"
 )
 
 var version = "0.3.0-dev"

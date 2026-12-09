@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/printer"
 )
 
 func readings(prefix string, n int) []printer.Reading {

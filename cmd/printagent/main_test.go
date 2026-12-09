@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/config"
-	"printagent/internal/upload"
+	"github.com/printhub-app/printagent/internal/config"
+	"github.com/printhub-app/printagent/internal/upload"
 )
 
 func writeWalk(t *testing.T, path string, modified time.Time) {

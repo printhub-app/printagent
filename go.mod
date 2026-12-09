@@ -1,4 +1,4 @@
-module printagent
+module github.com/printhub-app/printagent
 
 go 1.27.3
 

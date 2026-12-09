@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/snmp"
+	"github.com/printhub-app/printagent/internal/snmp"
 )
 
 // fakeWalk builds a small recorded walk: the common objects first, then the lines of the test.

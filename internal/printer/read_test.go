@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/snmp"
+	"github.com/printhub-app/printagent/internal/snmp"
 )
 
 func TestReadSample(t *testing.T) {

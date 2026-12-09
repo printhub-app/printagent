@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/printer"
 )
 
 // Queue holds the readings the platform has not received, one file per round, so that nothing is

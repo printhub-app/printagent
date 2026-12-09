@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	"printagent/internal/discovery"
-	"printagent/internal/printer"
-	"printagent/internal/store"
-	"printagent/internal/upload"
+	"github.com/printhub-app/printagent/internal/discovery"
+	"github.com/printhub-app/printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/store"
+	"github.com/printhub-app/printagent/internal/upload"
 )
 
 // Settings say what to query and how often.

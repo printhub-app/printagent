@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/discovery"
-	"printagent/internal/printer"
-	"printagent/internal/store"
-	"printagent/internal/upload"
+	"github.com/printhub-app/printagent/internal/discovery"
+	"github.com/printhub-app/printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/store"
+	"github.com/printhub-app/printagent/internal/upload"
 )
 
 // world is a fake network and clock: the clock moves only when the agent sleeps.

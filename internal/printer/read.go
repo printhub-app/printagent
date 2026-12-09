@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/snmp"
+	"github.com/printhub-app/printagent/internal/snmp"
 )
 
 type Reading struct {

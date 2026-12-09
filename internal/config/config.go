@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/discovery"
-	"printagent/internal/upload"
+	"github.com/printhub-app/printagent/internal/discovery"
+	"github.com/printhub-app/printagent/internal/upload"
 )
 
 type Config struct {

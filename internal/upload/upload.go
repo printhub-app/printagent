@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/printer"
 )
 
 const (
@@ -238,7 +238,7 @@ func post(ctx context.Context, cfg Config, body []byte) (reply, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", fmt.Sprintf("printagent/%s (%s; %s)", cfg.Version, runtime.GOOS, runtime.GOARCH))
+	req.Header.Set("User-Agent", fmt.Sprintf("github.com/printhub-app/printagent/%s (%s; %s)", cfg.Version, runtime.GOOS, runtime.GOARCH))
 	resp, err := cfg.Client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

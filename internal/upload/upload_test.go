@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/printer"
 )
 
 func TestEndpoint(t *testing.T) {
@@ -107,7 +107,7 @@ func TestSendInBatches(t *testing.T) {
 		t.Errorf("refused readings should keep their index in the whole list: %+v", res.Errors)
 	}
 	h := platform.headers[0]
-	if h.Get("Authorization") != "Bearer pha_test_token" || !strings.HasPrefix(h.Get("User-Agent"), "printagent/0.2.0-test (") {
+	if h.Get("Authorization") != "Bearer pha_test_token" || !strings.HasPrefix(h.Get("User-Agent"), "github.com/printhub-app/printagent/0.2.0-test (") {
 		t.Errorf("headers = %v", h)
 	}
 	if platform.bodies[0].Agent.Version != "0.2.0-test" || platform.bodies[0].Agent.OS == "" {

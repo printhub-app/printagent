@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/config"
-	"printagent/internal/logfile"
-	"printagent/internal/service"
-	"printagent/internal/store"
+	"github.com/printhub-app/printagent/internal/config"
+	"github.com/printhub-app/printagent/internal/logfile"
+	"github.com/printhub-app/printagent/internal/service"
+	"github.com/printhub-app/printagent/internal/store"
 )
 
 const serviceUsage = `printagent service : l'agent en service Windows, macOS (launchd) ou Linux (systemd), qui démarre

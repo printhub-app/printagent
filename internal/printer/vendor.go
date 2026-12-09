@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"printagent/internal/snmp"
+	"github.com/printhub-app/printagent/internal/snmp"
 )
 
 // Vendor objects, each one listed in the allowlist of the snmp package.

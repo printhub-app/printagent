@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"printagent/internal/printer"
+	"github.com/printhub-app/printagent/internal/printer"
 )
 
 const archiveLayout = "20060102-150405"
