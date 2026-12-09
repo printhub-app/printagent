@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"math"
 	"net/netip"
 	"strings"
 	"sync"
@@ -146,5 +147,18 @@ func TestDiscoverWakesSleepingPrinters(t *testing.T) {
 	}
 	if p := probes["10.0.0.4"]; len(p) != 2 || p[1].Sub(start) < wakeDelay {
 		t.Errorf("the second probe must come at least %v after the start: %v", wakeDelay, p)
+	}
+}
+
+// A /0 overflowed the int of a 32-bit ARM machine (Raspberry Pi) and gave no address at all, which
+// the agent would then have taken for "the local network".
+func TestParseRefusesHugeRanges(t *testing.T) {
+	for _, s := range []string{"0.0.0.0/0", "0.0.0.0/1", "10.0.0.0/8"} {
+		if _, err := Parse([]string{s}, 1024); !errors.Is(err, ErrTooMany) {
+			t.Errorf("Parse(%s) = %v, want ErrTooMany", s, err)
+		}
+	}
+	if got := hostCount(netip.MustParsePrefix("0.0.0.0/0")); got != math.MaxInt32 {
+		t.Errorf("hostCount(/0) = %d", got)
 	}
 }

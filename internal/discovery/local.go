@@ -54,7 +54,7 @@ func localNetworks(ifaceAddrs []netip.Prefix, max int) []LocalNetwork {
 			continue
 		}
 		n := LocalNetwork{Prefix: p.Masked()}
-		if size := 1 << (32 - p.Bits()); size-2 > max {
+		if hostCount(p) > max {
 			n.Prefix = netip.PrefixFrom(a, 24).Masked()
 			n.Note = fmt.Sprintf("réseau /%d trop large, limité au /24 de cette machine", p.Bits())
 		}

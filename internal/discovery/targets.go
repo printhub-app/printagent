@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"strings"
@@ -46,10 +47,10 @@ func Parse(specs []string, max int) (Targets, error) {
 				return Targets{}, fmt.Errorf("plage IPv4 invalide : %q", s)
 			}
 			p = p.Masked()
-			size := 1 << (32 - p.Bits())
-			if size-2 > max {
-				return Targets{}, fmt.Errorf("%w : %s compte %d adresses (limite %d, option -max-hosts)", ErrTooMany, s, size, max)
+			if hostCount(p) > max {
+				return Targets{}, fmt.Errorf("%w : %s compte %d adresses (limite %d, option -max-hosts)", ErrTooMany, s, rangeSize(p), max)
 			}
+			size := int(rangeSize(p))
 			a := p.Addr()
 			for i := 0; i < size; i, a = i+1, a.Next() {
 				if p.Bits() <= 30 && (i == 0 || i == size-1) {
@@ -79,6 +80,20 @@ func Parse(specs []string, max int) (Targets, error) {
 		}
 	}
 	return t, nil
+}
+
+// rangeSize is the number of addresses in an IPv4 range, counted in 64 bits: a /0 does not fit in
+// the int of a 32-bit ARM machine.
+func rangeSize(p netip.Prefix) int64 { return int64(1) << (32 - p.Bits()) }
+
+// hostCount is the number of addresses Parse would query in an IPv4 range, at most MaxInt: the
+// network and broadcast addresses are left out.
+func hostCount(p netip.Prefix) int {
+	n := rangeSize(p) - 2
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(max(n, 0))
 }
 
 // looksLikeAddress tells an address, valid or not, from a host name: IPv6 has colons, and the last
