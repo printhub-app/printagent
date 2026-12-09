@@ -202,7 +202,6 @@ func encode(version string, batch []printer.Reading) ([]byte, int, error) {
 type reply struct {
 	Accepted int `json:"accepted"`
 	Rejected int `json:"rejected"`
-	// Ignored is missing from the answers of older platforms, which ignore nothing: 0.
 	Ignored int         `json:"ignored"`
 	Errors  []ItemError `json:"errors"`
 }

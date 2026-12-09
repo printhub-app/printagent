@@ -187,7 +187,8 @@ func (q *Queue) Drain(ctx context.Context, send func(context.Context, []printer.
 		if err != nil {
 			if !isPermanent(err) {
 				if n > 0 && n < len(readings) {
-					err = errors.Join(err, q.replace(f, readings[n:]))
+					_, rerr := q.rewrite(f, readings[n:])
+					err = errors.Join(err, rerr)
 				}
 				return sent, err
 			}
@@ -219,15 +220,9 @@ func isPermanent(err error) bool {
 	return errors.As(err, &p) && p.Permanent()
 }
 
-// replace rewrites a file with the readings left, under the same time, so it keeps its place. The
-// new file is written before the old one goes: a stop in between sends a few readings twice rather
-// than losing them.
-func (q *Queue) replace(f queued, left []printer.Reading) error {
-	_, err := q.rewrite(f, left)
-	return err
-}
-
-// rewrite does the work of replace, and returns the new file.
+// rewrite replaces a file with the readings left, under the same time, so it keeps its place, and
+// returns the new file. The new file is written before the old one goes: a stop in between sends a
+// few readings twice rather than losing them.
 func (q *Queue) rewrite(f queued, left []printer.Reading) (queued, error) {
 	data, err := encode(left, false)
 	if err != nil {

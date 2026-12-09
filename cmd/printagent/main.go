@@ -27,7 +27,8 @@ import (
 	"github.com/printhub-app/printagent/internal/upload"
 )
 
-var version = "0.3.0-dev"
+// version is set by "make dist VERSION=x.y.z"; a plain go build says dev.
+var version = "dev"
 
 const usage = `printagent : relevé des imprimantes en SNMP, en lecture seule.
 
@@ -394,7 +395,7 @@ func readReplay(path string, addrs []string, sending bool) (printer.Reading, err
 }
 
 // replayAddress is the address given after the file, or else the name of its folder when that is an
-// IP address, as releve-snmp.sh stores its walks.
+// IP address (a walk saved as 192.168.1.50/walk.snmpwalk).
 func replayAddress(path string, addrs []string) string {
 	if len(addrs) == 1 {
 		return addrs[0]

@@ -71,8 +71,8 @@ object at a time, from where it stopped.
 
 Replay files are Net-SNMP walks recorded with `snmpwalk -ObentU <printer> 1.3.6.1`. A replayed
 reading is dated with the modification time of the file. Its address is the one given after the
-file, or else the name of the folder when that is an IP address, as `releve-snmp.sh` stores its
-walks. Without either, the reading is addressed `replay:<file>` and cannot be sent to the platform,
+file, or else the name of the folder when that is an IP address (a walk saved as
+`192.168.1.50/walk.snmpwalk`). Without either, the reading is addressed `replay:<file>` and cannot be sent to the platform,
 where it would replace the address of the printer.
 
 A reading with no model, serial number or counter (the printer stopped answering, or the walk was
@@ -93,8 +93,8 @@ cut short) carries a warning saying it is incomplete.
   resolved again at each reading; a name that does not resolve is logged and skipped for the round.
 - **Archive**: each round is written as `readings/YYYYMMDD-HHMMSS.json` (local time) in the data
   directory, in the same JSON as `scan -o`, and removed after the archive days (30 for the
-  service; none for `run` unless `-archive-days` is given). It works without a platform: that is
-  how a site test runs before the platform is hosted, by collecting the folder.
+  service; none for `run` unless `-archive-days` is given). It works without a platform: the
+  readings can then be collected from the folder.
 - **Queue**: with a platform, each round goes to `queue/` in the data directory, then the queue is
   sent, oldest first. What the platform did not take stays on disk, in order, for the next round,
   across restarts. Past 50,000 readings or 200 MB, the oldest files are dropped, with a line in the
@@ -286,8 +286,7 @@ With `-server` (or `PRINTAGENT_SERVER`), `read` and `scan` post their readings t
 `<server>/api/agent/v1/readings` instead of printing them (`-o` still writes the file), and `run`
 does it in a loop every `-interval` (15 minutes by default), until stopped.
 
-- The token of the agent, shown once when the agent is created in the platform (Parc, Agents,
-  « Ajouter un agent »), is read from
+- The token of the agent, shown once when the agent is created in the platform, is read from
   `PRINTAGENT_TOKEN` or from the file given by `-token-file`, never from the command line, where
   the shell history and the process list would show it.
 - HTTPS is required. Plain HTTP is accepted only for a server on the same machine, or with
@@ -295,12 +294,12 @@ does it in a loop every `-interval` (15 minutes by default), until stopped.
 - Readings go in batches of 200 with the agent version, host name and system. A network error, a
   server error or a "too many requests" answer is retried three times (after 2, 4 and 8 seconds,
   or the `Retry-After` delay); a refused token stops at once. A redirect is not followed, so that
-  the token never leaves for another address: the agent reports it, with the address to give. In `run` mode and as a service,
-  readings that could not be sent wait in the queue on disk (`-data`, by default the configuration
-  folder of the user for `run`) and go with the next round.
+  the token never leaves for another address: the agent reports it, with the address to give. In
+  `run` mode and as a service, readings that could not be sent wait in the queue on disk (`-data`,
+  by default the configuration folder of the user for `run`) and go with the next round.
 - The platform answers with the number of readings accepted and refused, and why, and of those it
   ignored because the serial number of the printer is blacklisted: the agent prints it on the error
-  output. A platform that does not count ignored readings has none.
+  output.
 
 ## What the vendor objects add
 
