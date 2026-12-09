@@ -1,154 +1,71 @@
 # printagent : installation sur Windows
 
-printagent relève les compteurs et les niveaux de consommables des imprimantes du réseau en SNMP, et les envoie à la plateforme de suivi du parc (son adresse vous est donnée avec le jeton de l'agent). Il tourne en service Windows, sans fenêtre, et redémarre seul.
+printagent relève les compteurs et les niveaux de consommables des imprimantes du réseau, et les envoie à la plateforme de suivi du parc. Il tourne en service Windows, sans fenêtre, et redémarre seul avec la machine.
 
-| | |
-|---|---|
-| Téléchargement | [dernière version](https://github.com/printhub-app/printagent/releases/latest) |
-| Fichier | `printagent-windows-amd64.exe` |
-| Empreinte | dans `SHA256SUMS`, à côté de l'exe sur la page de la version |
+Il vous faut :
 
-Linux, Raspberry Pi et macOS : [installation-linux-macos.md](installation-linux-macos.md).
+- une machine Windows allumée en permanence, sur le réseau des imprimantes, et un compte administrateur ;
+- l'**adresse de la plateforme** et le **jeton de l'agent** (`pha_…`), qui vous ont été transmis ;
+- le fichier `printagent-windows-amd64.exe`, sur la page de la [dernière version](https://github.com/printhub-app/printagent/releases/latest).
 
-## Prérequis
+## Installer
 
-- Une machine Windows allumée en permanence, sur le réseau des imprimantes.
-- Un compte **administrateur** de la machine (Windows le demande au lancement).
-- Le **jeton de l'agent** (`pha_…`), transmis à part.
-- Réseau, en sortie uniquement :
+1. Double-cliquez sur `printagent-windows-amd64.exe`.
+2. Si Windows affiche « Windows a protégé votre ordinateur », cliquez sur *Informations complémentaires*, puis *Exécuter quand même*. À la demande d'autorisation, répondez *Oui*.
+3. Répondez aux questions :
+   - **Adresse de la plateforme**, par exemple `plateforme.exemple.fr` ;
+   - **Jeton de l'agent** : collez-le (clic droit ou Ctrl+V) puis Entrée. Rien ne s'affiche pendant la saisie, c'est normal ;
+   - **Plages d'adresses** : Entrée seule pour le réseau de la machine, ou par exemple `192.168.10.0/24, 192.168.11.0/24` ;
+   - **Communauté SNMP** : Entrée pour garder `public`.
+4. Appuyez sur Entrée pour confirmer, puis attendez.
 
-| Usage | Vers | Protocole | Port |
-|---|---|---|---|
-| Interroger les imprimantes | Imprimantes | SNMP (UDP) | 161 |
-| Envoyer les relevés à la plateforme | `plateforme.exemple.fr` | HTTPS (TCP) | 443 |
+Le programme vérifie l'adresse et le jeton avant d'installer, puis suit le premier passage de l'agent : imprimantes trouvées, relevés envoyés. Il se termine par « Tout fonctionne », ou par ce qu'il faut corriger. C'est fini : vous pouvez fermer la fenêtre.
 
-Aucun port à ouvrir en entrée.
+## Changer un réglage, mettre à jour, désinstaller
 
-## 1. Préparer
+Double-cliquez à nouveau sur l'exe : le même, ou une nouvelle version pour mettre à jour. Le programme voit que l'agent est installé et propose de changer l'adresse, le jeton, les plages ou la communauté, de mettre à jour, ou de désinstaller. Les relevés et les réglages sont gardés ; rien n'est réinstallé.
 
-Le programme n'est pas encore signé : le navigateur peut signaler un fichier « rarement téléchargé » (choisir *Conserver*), et Windows un « éditeur inconnu » ou SmartScreen « Windows a protégé votre ordinateur » (cliquer sur *Informations complémentaires*, puis *Exécuter quand même*).
+## Si quelque chose ne va pas
 
-Facultatif, pour vérifier le fichier et la connexion avant d'installer, dans un PowerShell :
+Le programme explique chaque problème au moment où il se présente :
 
-```powershell
-cd C:\Temp                                   # dossier où l'exe a été copié
-Unblock-File .\printagent-windows-amd64.exe  # retire la marque « téléchargé d'Internet »
-Get-FileHash .\printagent-windows-amd64.exe  # doit donner l'empreinte de SHA256SUMS
-Test-NetConnection plateforme.exemple.fr -Port 443
-```
+- **Jeton refusé** : il redemande le jeton. Copiez-le à nouveau depuis la plateforme, sans espace.
+- **Plateforme injoignable** : il indique la cause probable (adresse mal tapée, pare-feu, proxy, certificat) et propose de réessayer, de corriger l'adresse, de passer par un proxy (`http://proxy.votre-domaine.fr:3128`) ou de continuer quand même ; l'agent réessaiera alors seul. La machine doit pouvoir sortir en HTTPS (port 443) vers la plateforme.
+- **Aucune imprimante trouvée** : relancez le programme et donnez les plages d'adresses des imprimantes, ou la communauté SNMP si elle n'est pas `public`. Les imprimantes doivent répondre en SNMP (UDP 161) depuis cette machine.
+- **Antivirus** : au besoin, autoriser `C:\Program Files\printagent\printagent.exe`.
 
-`Test-NetConnection` doit répondre `TcpTestSucceeded : True`. Sinon, la plateforme n'est pas joignable depuis cette machine (pare-feu, proxy ou DNS interne) : régler ce point avant d'installer.
+## Annexe : pour les administrateurs
 
-## 2. Installer par double-clic
+**Ce que fait l'installation.** Le programme est copié dans `C:\Program Files\printagent`. La configuration et le jeton vont dans `C:\ProgramData\printagent`, réservé à SYSTEM, aux administrateurs et au service, avec le journal `printagent.log` et les relevés gardés 30 jours. Le service `printagent` tourne sous le compte LocalService (droits d'un simple utilisateur), en démarrage automatique différé ; Windows le relance seul en cas de plantage. Par défaut, un relevé par heure et une recherche de nouvelles imprimantes toutes les 4 heures. Réseau en sortie uniquement : SNMP (UDP 161) vers les imprimantes, HTTPS (TCP 443) vers la plateforme ; aucun port en entrée.
 
-Double-cliquez sur `printagent-windows-amd64.exe`. Windows demande l'autorisation d'apporter des modifications : répondez *Oui*. Une fenêtre s'ouvre et pose quatre questions :
+**Vérifier le fichier.** L'empreinte de l'exe est dans `SHA256SUMS`, sur la page de la version : `Get-FileHash .\printagent-windows-amd64.exe` dans PowerShell doit donner la même. Le programme n'est pas encore signé, d'où l'avertissement de Windows et l'éditeur « inconnu ».
 
-1. **Adresse de la plateforme**, par exemple `https://plateforme.exemple.fr` (le `https://` peut être omis).
-2. **Jeton de l'agent** : collez-le (clic droit ou Ctrl+V) puis Entrée. Rien ne s'affiche pendant la saisie ; le programme indique ensuite le nombre de caractères reçus. Il essaie aussitôt la connexion : si le jeton est refusé, il le redemande ; si la plateforme ne répond pas, il propose de réessayer, de corriger l'adresse ou le jeton, de passer par un proxy, ou de continuer quand même.
-3. **Plages d'adresses** où chercher les imprimantes, séparées par des virgules ou des espaces (`192.168.10.0/24, 192.168.11.0/24`). Entrée seule : le réseau local de la machine, que la fenêtre affiche.
-4. **Communauté SNMP** : Entrée pour garder `public`.
-
-Un récapitulatif s'affiche ; Entrée lance l'installation. La fenêtre indique le résultat et attend Entrée avant de se fermer.
-
-## 3. Vérifier
-
-L'agent apparaît dans la plateforme, page **Agents**, dès l'essai de connexion. Pour voir son état et son journal, dans un PowerShell administrateur :
+**État et journal**, dans un PowerShell administrateur :
 
 ```powershell
 & "C:\Program Files\printagent\printagent.exe" service status
 Get-Content -Encoding UTF8 C:\ProgramData\printagent\printagent.log -Tail 20
 ```
 
-Le journal indique le nombre d'adresses interrogées, les imprimantes trouvées, puis les envois. Le premier relevé part une à deux minutes après le démarrage.
-
-## 4. Changer un réglage, mettre à jour
-
-Double-cliquez à nouveau sur l'exe (le même, ou une nouvelle version). Le service étant déjà installé, la fenêtre affiche son état, la version installée et les réglages, puis propose :
-
-- changer l'adresse de la plateforme (le jeton actuel est gardé si vous appuyez sur Entrée à sa question) ;
-- changer le jeton ;
-- changer les plages d'adresses ou la communauté SNMP ;
-- mettre à jour le service avec ce programme, s'il s'agit d'une autre version ;
-- désinstaller le service.
-
-Chaque changement est enregistré et le service redémarre aussitôt. Rien n'est réinstallé : les relevés gardés et ceux en attente d'envoi restent.
-
-## Installer en ligne de commande
-
-Pour un déploiement scripté, dans un PowerShell **administrateur**. Si printagent est déjà installé, ne réinstallez pas : voir [Changer un réglage en ligne de commande](#changer-un-réglage-en-ligne-de-commande) et [Mettre à jour](#mettre-à-jour).
-
-Le jeton se colle dans l'invite, jamais sur la ligne de commande :
+**En ligne de commande**, pour un déploiement scripté (PowerShell administrateur). Le jeton se colle dans l'invite, jamais sur la ligne de commande ; les plages vont à la fin :
 
 ```powershell
 $env:PRINTAGENT_TOKEN = Read-Host "Jeton de l'agent"
-.\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr
+.\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr 192.168.10.0/24
 Remove-Item Env:PRINTAGENT_TOKEN
 ```
 
-Sans plage indiquée, l'agent cherche les imprimantes sur le réseau local de la machine. Pour viser des plages précises, les ajouter **à la fin**, après les options, séparées par des espaces (adresse seule, plage `/24` ou nom d'hôte) :
+Options utiles : `-exclude <adresses>` (à ne pas interroger), `-community <nom>`, `-proxy http://hôte:port` (mot de passe dans `$env:PRINTAGENT_PROXY_PASS`). Lancé sans argument depuis un terminal, l'exe affiche son aide ; `.\printagent-windows-amd64.exe setup` ouvre l'assistant.
 
-```powershell
-.\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr 192.168.10.0/24 192.168.11.0/24
-```
-
-Les mêmes plages en ignorant une adresse (ici la passerelle) :
-
-```powershell
-.\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr -exclude 192.168.10.1 192.168.10.0/24 192.168.11.0/24
-```
-
-| Option | Usage |
-|---|---|
-| `-exclude <adresses>` | Adresses ou plages à ne pas interroger |
-| `-community <nom>` | Communauté SNMP, si ce n'est pas `public` |
-| `-proxy http://hôte:port` | Proxy de sortie (mot de passe éventuel dans `$env:PRINTAGENT_PROXY_PASS`) |
-
-L'installation :
-
-- copie le programme dans `C:\Program Files\printagent` ;
-- écrit la configuration et le jeton dans `C:\ProgramData\printagent`, réservé à SYSTEM, aux administrateurs et au service ;
-- crée le service `printagent` et le démarre. Il tourne sous le compte LocalService, qui a les droits d'un simple utilisateur, en démarrage automatique différé. Windows le relance seul en cas de plantage.
-
-Par défaut : un relevé par heure, une recherche de nouvelles imprimantes toutes les 4 heures, relevés conservés 30 jours sur la machine.
-
-## Changer un réglage en ligne de commande
-
-`service configure` ne change que les options données, puis redémarre le service. Quand l'adresse de la plateforme ou le jeton changent, la connexion est essayée avant d'enregistrer.
+Changer un réglage (seules les options données changent, puis le service redémarre), mettre à jour, désinstaller :
 
 ```powershell
 $p = "C:\Program Files\printagent\printagent.exe"
-& $p service configure -server https://plateforme.exemple.fr       # adresse de la plateforme
-$env:PRINTAGENT_TOKEN = Read-Host "Jeton de l'agent"; & $p service configure; Remove-Item Env:PRINTAGENT_TOKEN   # jeton
-& $p service configure 192.168.10.0/24 192.168.11.0/24             # plages (remplacent les anciennes)
-& $p service configure -local                                       # revenir au réseau local de la machine
-& $p service configure -community interne                           # communauté SNMP
+& $p service configure -server https://plateforme.exemple.fr
+& $p service configure 192.168.10.0/24 192.168.11.0/24     # ou -local pour le réseau de la machine
+$env:PRINTAGENT_TOKEN = Read-Host "Jeton"; & $p service configure; Remove-Item Env:PRINTAGENT_TOKEN
+.\printagent-windows-amd64.exe service update               # avec le nouvel exe
+& $p service uninstall                                      # les fichiers de C:\ProgramData\printagent restent
 ```
 
-## Mettre à jour
-
-Le plus simple : double-cliquez sur le nouvel exe et choisissez *Mettre à jour le service*. En ligne de commande :
-
-Téléchargez le nouvel exe depuis la [dernière version](https://github.com/printhub-app/printagent/releases/latest) et préparez-le comme à l'étape 1 (`Unblock-File`, `Get-FileHash`). Puis, dans un PowerShell administrateur :
-
-```powershell
-.\printagent-windows-amd64.exe service update
-& "C:\Program Files\printagent\printagent.exe" version   # doit donner la nouvelle version
-& "C:\Program Files\printagent\printagent.exe" service status
-```
-
-`service update` vérifie que la nouvelle version accepte la configuration, arrête le service, remplace le programme dans `C:\Program Files\printagent`, applique les réglages de la nouvelle version au service, puis le redémarre. La configuration, le jeton, les relevés gardés et ceux en attente d'envoi restent. Le jeton n'est pas redemandé. La dernière ligne du journal indique la version qui a démarré.
-
-## Désinstaller
-
-```powershell
-& "C:\Program Files\printagent\printagent.exe" service uninstall
-```
-
-Les fichiers de `C:\ProgramData\printagent` restent ; les supprimer à la main si besoin.
-
-## Dépannage
-
-- **« arrêté après une erreur »** : la raison est à la fin du journal (jeton refusé, configuration invalide). Le service ne redémarre pas seul dans ce cas. Corriger le réglage (double-clic sur l'exe, ou `service configure`) : le service redémarre.
-- **Aucune imprimante trouvée** : le journal liste les réseaux interrogés. Donner les bonnes plages (double-clic sur l'exe, ou `service configure`).
-- **Coupure réseau** : les relevés non envoyés attendent sur la machine et partent au passage suivant.
-- **Antivirus** : au besoin, autoriser `C:\Program Files\printagent\printagent.exe`.
+Linux, Raspberry Pi et macOS : [installation-linux-macos.md](installation-linux-macos.md).

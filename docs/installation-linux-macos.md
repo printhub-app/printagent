@@ -47,7 +47,7 @@ L'assistant pose quatre questions :
 3. **Plages d'adresses** où chercher les imprimantes, séparées par des virgules ou des espaces (`192.168.10.0/24, 192.168.11.0/24`). Entrée seule : le réseau local de la machine, que l'assistant affiche.
 4. **Communauté SNMP** : Entrée pour garder `public`.
 
-Un récapitulatif s'affiche ; Entrée lance l'installation. Le programme est copié dans `/usr/local/bin/printagent`. La configuration et le jeton vont dans `/etc/printagent` sous Linux, dans `/Library/Application Support/printagent` sous macOS, lisibles par root seul.
+Un récapitulatif s'affiche ; Entrée lance l'installation. L'assistant suit ensuite le premier passage de l'agent (imprimantes trouvées, relevés envoyés) et se termine par « Tout fonctionne » ou par ce qu'il faut corriger. Le programme est copié dans `/usr/local/bin/printagent`. La configuration et le jeton vont dans `/etc/printagent` sous Linux, dans `/Library/Application Support/printagent` sous macOS, lisibles par root seul.
 
 ## 3. Vérifier
 

@@ -116,7 +116,10 @@ the platform (`https://` is added when left out, the address of the examples is 
 (hidden while typed or pasted), the ranges to read (Enter alone: the local networks of the machine,
 which it lists) and the SNMP community. It tries the platform with the token before going on: a
 refused token is asked again, and an unreachable platform offers to try again, change the address
-or the token, go through a proxy, or go on anyway. A summary comes last, before anything is written.
+or the token, go through a proxy, or go on anyway, with the likely cause of the failure (name,
+firewall, proxy or certificate). A summary comes last, before anything is written. Once the service
+is installed, it follows the first round in the log (printers found, readings sent) and ends on
+"everything works" or on what to fix, within four minutes; it does the same after a change.
 
 On Windows, a double click on `printagent.exe` starts it: without arguments, in a console window of
 its own, the program runs `setup` instead of printing its help. It asks for administrator rights

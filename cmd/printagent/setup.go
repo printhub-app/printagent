@@ -91,11 +91,21 @@ type setupOps struct {
 	installedVersion func() string
 	// runsInstalled tells whether this program is the one the service runs: nothing to update then.
 	runsInstalled func() bool
+	// logSize and readLog follow the log of the service; now and sleep pace it.
+	logSize func() int64
+	readLog func(offset int64) ([]string, int64, error)
+	now     func() time.Time
+	sleep   func(time.Duration)
 }
 
 func realOps(cfgPath, dataDir string) setupOps {
 	bin := config.DefaultPaths().Bin
+	logPath := filepath.Join(dataDir, "printagent.log")
 	return setupOps{
+		logSize:   func() int64 { return logSize(logPath) },
+		readLog:   func(offset int64) ([]string, int64, error) { return readLogFrom(logPath, offset) },
+		now:       time.Now,
+		sleep:     time.Sleep,
 		installed: service.Installed,
 		status:    service.Status,
 		load:      func() (config.Config, error) { return loadConfig(cfgPath) },
@@ -262,13 +272,14 @@ func (w *wizard) install() error {
 		w.printf("Installation annulée, rien n'a été changé.\n")
 		return nil
 	}
+	offset := w.ops.logSize()
 	sum, err := w.ops.install(cfg, secrets{token: p.token, proxyPass: p.proxyPass})
 	if err != nil {
 		return err
 	}
 	w.printf("\n%s", sum)
-	w.printf("Les premiers relevés arrivent sur la plateforme dans quelques minutes. Pour changer un réglage\n" +
-		"plus tard, relancez ce programme.\n")
+	w.follow(offset, cfg.Server != "")
+	w.printf("Pour changer un réglage plus tard, relancez ce programme.\n")
 	return nil
 }
 
@@ -331,6 +342,9 @@ func (w *wizard) askPlatform(cur platform, keepToken, tokenOnly bool) (platform,
 			continue
 		}
 		w.printf("La connexion a échoué : %v\n", err)
+		if hint := explainNetError(err); hint != "" {
+			w.printf("%s\n", hint)
+		}
 		w.printf("  1. Réessayer (Entrée)\n  2. Changer l'adresse de la plateforme\n  3. Changer le jeton\n" +
 			"  4. Passer par un proxy\n  5. Continuer sans connexion (le service réessaiera seul)\n")
 		switch c, err := w.choice("Votre choix", 5); {
@@ -649,24 +663,28 @@ func (w *wizard) save(cfg config.Config, changes map[string]string) error {
 	if cfg.Server == "" && cfg.ArchiveDays == 0 {
 		cfg.ArchiveDays = config.Default().ArchiveDays
 	}
+	offset := w.ops.logSize()
 	restarted, err := w.ops.save(cfg, changes)
 	if err != nil {
 		return err
 	}
 	if restarted {
 		w.printf("Configuration enregistrée, service redémarré.\n")
+		w.follow(offset, cfg.Server != "")
 	} else {
 		w.printf("Configuration enregistrée.\n")
 	}
 	return nil
 }
 
-func (w *wizard) update(config.Config) error {
+func (w *wizard) update(cfg config.Config) error {
 	w.printf("Mise à jour du service en version %s (réglages et relevés gardés)...\n", version)
+	offset := w.ops.logSize()
 	if err := w.ops.update(); err != nil {
 		return err
 	}
 	w.printf("Service mis à jour et redémarré.\n")
+	w.follow(offset, cfg.Server != "")
 	return nil
 }
 

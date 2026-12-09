@@ -2,12 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/printhub-app/printagent/internal/config"
 	"github.com/printhub-app/printagent/internal/upload"
@@ -27,6 +32,9 @@ type fakeSystem struct {
 	changes    []map[string]string
 	updated    bool
 	removed    bool
+	// log is what the service writes after a start, handed out one line per second.
+	log   []string
+	clock time.Time
 }
 
 func (f *fakeSystem) ops() setupOps {
@@ -65,6 +73,15 @@ func (f *fakeSystem) ops() setupOps {
 		localNets:        func() []string { return []string{"192.0.2.0/24"} },
 		installedVersion: func() string { return "0.3.3" },
 		runsInstalled:    func() bool { return false },
+		logSize:          func() int64 { return 0 },
+		readLog: func(offset int64) ([]string, int64, error) {
+			if int(offset) >= len(f.log) {
+				return nil, offset, nil
+			}
+			return f.log[offset : offset+1], offset + 1, nil
+		},
+		now:   func() time.Time { return f.clock },
+		sleep: func(d time.Duration) { f.clock = f.clock.Add(d) },
 	}
 }
 
@@ -274,5 +291,67 @@ func TestConfigureOpts(t *testing.T) {
 	}
 	if got := cfgPathIn([]string{"10.0.0.0/24", "-community", "x", "-config", "/tmp/printagent/c.json"}); got != "/tmp/printagent/c.json" {
 		t.Errorf("cfgPathIn = %q", got)
+	}
+}
+
+func TestWizardFollow(t *testing.T) {
+	cases := []struct {
+		log  []string
+		want string
+	}{
+		{[]string{
+			"2026-12-09 15:00:00 printagent 0.3.4 démarré. Cibles : réseau local.",
+			"2026-12-09 15:00:01 Recherche des imprimantes sur 254 adresse(s).",
+			"2026-12-09 15:00:20 Recherche terminée : 12 imprimante(s).",
+			"2026-12-09 15:00:40 Relevé de 12 imprimante(s).",
+			"2026-12-09 15:00:41 Envoyé à la plateforme : 12 relevé(s), 12 accepté(s), 0 refusé(s).",
+		}, "Tout fonctionne : les relevés sont arrivés"},
+		{[]string{"2026-12-09 15:00:20 Recherche terminée : 0 imprimante(s)."}, "Aucune imprimante n'a répondu"},
+		{[]string{"2026-12-09 15:00:00 Arrêt sur erreur : jeton refusé"}, "s'est arrêté sur cette erreur"},
+		{[]string{"2026-12-09 15:00:41 Envoi : plateforme injoignable. 12 relevé(s) en attente sur le disque."}, "pas encore envoyés"},
+		{nil, "pas encore fini"},
+	}
+	for _, c := range cases {
+		f := &fakeSystem{log: c.log}
+		w, out := newTestWizard(f, nil, nil)
+		w.follow(0, true)
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("log %q: output lacks %q\n%s", c.log, c.want, out)
+		}
+		if strings.Contains(out.String(), "2026-12-09") {
+			t.Errorf("the time of the log lines should be left out\n%s", out)
+		}
+	}
+}
+
+func TestReadLogFrom(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "printagent.log")
+	if err := os.WriteFile(path, []byte("un\ndeux\ntro"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, off, err := readLogFrom(path, 0)
+	if err != nil || !slices.Equal(lines, []string{"un", "deux"}) || off != 8 {
+		t.Fatalf("first read: %q %d %v", lines, off, err)
+	}
+	os.WriteFile(path, []byte("un\ndeux\ntrois\n"), 0o600)
+	if lines, off, _ = readLogFrom(path, off); !slices.Equal(lines, []string{"trois"}) || off != 14 {
+		t.Errorf("next read: %q %d", lines, off)
+	}
+	os.WriteFile(path, []byte("neuf\n"), 0o600)
+	if lines, _, _ = readLogFrom(path, off); !slices.Equal(lines, []string{"neuf"}) {
+		t.Errorf("after a rotation: %q", lines)
+	}
+}
+
+func TestExplainNetError(t *testing.T) {
+	dns := fmt.Errorf("plateforme injoignable : %w", &net.DNSError{Err: "no such host", Name: "x"})
+	if !strings.Contains(explainNetError(dns), "introuvable") {
+		t.Error("a DNS error should point at the address")
+	}
+	if !strings.Contains(explainNetError(fmt.Errorf("x : %w", context.DeadlineExceeded)), "pare-feu") {
+		t.Error("a timeout should point at the firewall")
+	}
+	if explainNetError(errors.New("plateforme : réponse HTTP 500")) != "" {
+		t.Error("an HTTP error needs no network hint")
 	}
 }
