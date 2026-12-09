@@ -163,7 +163,42 @@ func TestQueueSetsDamagedFilesAside(t *testing.T) {
 	if sent != 1 || err == nil || !strings.Contains(err.Error(), "illisible") {
 		t.Errorf("the good file should still go and the damaged one be reported: sent=%d err=%v", sent, err)
 	}
-	if _, err := os.Stat(bad + ".illisible"); err != nil {
+	if _, err := os.Stat(bad + damagedSuffix); err != nil {
 		t.Errorf("the damaged file should be set aside: %v", err)
+	}
+}
+
+type permanentError struct{}
+
+func (permanentError) Error() string   { return "plateforme : Corps JSON invalide. (HTTP 400)" }
+func (permanentError) Permanent() bool { return true }
+
+func TestQueueSetsRefusedFilesAside(t *testing.T) {
+	dir := t.TempDir()
+	q, _ := OpenQueue(dir, 1000, 1<<30)
+	start := time.Date(2026, 11, 2, 14, 0, 0, 0, time.UTC)
+	q.Add(start, readings("10.0.1", 3))
+	q.Add(start.Add(time.Hour), readings("10.0.2", 2))
+
+	var got []string
+	sent, err := q.Drain(context.Background(), func(_ context.Context, rs []printer.Reading) (int, error) {
+		if rs[0].Address == "10.0.1.1" {
+			return 1, permanentError{} // the first reading went through, then the batch was refused
+		}
+		got = append(got, rs[0].Address)
+		return len(rs), nil
+	})
+	if sent != 3 || err == nil || !strings.Contains(err.Error(), "refusé") {
+		t.Errorf("the next file should still go and the refused one be reported: sent=%d err=%v", sent, err)
+	}
+	if strings.Join(got, " ") != "10.0.2.1" {
+		t.Errorf("files sent after the refusal: %v", got)
+	}
+	if n, _ := q.Len(); n != 0 {
+		t.Errorf("a refused file should leave the queue, %d readings left", n)
+	}
+	aside, _ := filepath.Glob(filepath.Join(dir, "*-2.json"+refusedSuffix))
+	if len(aside) != 1 {
+		t.Fatalf("the 2 readings left of the refused file should be set aside: %v", aside)
 	}
 }

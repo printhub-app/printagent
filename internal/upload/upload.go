@@ -267,10 +267,21 @@ func post(ctx context.Context, cfg Config, body []byte) (reply, error) {
 		return reply{}, fmt.Errorf("plateforme : réponse HTTP %d, redirection vers %q : indiquer directement cette adresse", resp.StatusCode, resp.Header.Get("Location"))
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return reply{}, retryable{err: statusError(resp.StatusCode, data), after: retryAfter(resp.Header.Get("Retry-After"))}
+	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge ||
+		resp.StatusCode == http.StatusUnprocessableEntity:
+		return reply{}, refused{statusError(resp.StatusCode, data)}
 	default:
 		return reply{}, statusError(resp.StatusCode, data)
 	}
 }
+
+// refused is an answer the platform would give again to the same body: a batch it cannot read or
+// that is too large. Retrying it would block what comes after it, so it tells it is permanent.
+type refused struct{ err error }
+
+func (r refused) Error() string   { return r.err.Error() }
+func (r refused) Unwrap() error   { return r.err }
+func (r refused) Permanent() bool { return true }
 
 func statusError(status int, body []byte) error {
 	var parsed struct {

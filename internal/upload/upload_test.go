@@ -250,3 +250,18 @@ func TestDoesNotFollowRedirects(t *testing.T) {
 		t.Error("the token followed the redirect")
 	}
 }
+
+func TestRefusedBatchIsPermanent(t *testing.T) {
+	platform := &fakePlatform{statuses: []int{http.StatusBadRequest}}
+	cfg, waits := config(t, platform)
+	_, err := Send(context.Background(), cfg, readings(1))
+	var p interface{ Permanent() bool }
+	if !errors.As(err, &p) || !p.Permanent() || len(*waits) != 0 {
+		t.Errorf("a 400 should be permanent and not retried: %v waits=%v", err, *waits)
+	}
+	platform = &fakePlatform{statuses: []int{500, 500, 500, 500}}
+	cfg, _ = config(t, platform)
+	if _, err := Send(context.Background(), cfg, readings(1)); errors.As(err, &p) {
+		t.Errorf("a 500 is not permanent: %v", err)
+	}
+}

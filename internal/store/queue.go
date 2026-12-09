@@ -160,13 +160,17 @@ func QueueLen(dir string) (int, error) {
 // Drain sends the queued files, oldest first, and removes each one the platform took. It stops at
 // the first error and keeps, in order, what was not sent. send returns how many readings, from the
 // start of the slice, went through.
+//
+// A file that cannot be read, or that the platform refuses for good (an error with a Permanent
+// method that returns true), would block the queue forever: it is set aside, renamed with a suffix,
+// to be looked at, and the files after it still go.
 func (q *Queue) Drain(ctx context.Context, send func(context.Context, []printer.Reading) (int, error)) (int, error) {
 	files, err := q.list()
 	if err != nil {
 		return 0, err
 	}
 	sent := 0
-	var damaged error
+	var setAside error
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return sent, err
@@ -174,38 +178,66 @@ func (q *Queue) Drain(ctx context.Context, send func(context.Context, []printer.
 		path := filepath.Join(q.dir, f.name)
 		readings, err := load(path)
 		if err != nil {
-			// A damaged file must not block the queue for good: it is set aside, to be looked at.
-			os.Rename(path, path+".illisible")
-			damaged = errors.Join(damaged, fmt.Errorf("file d'attente : %s illisible, mis de côté (%v)", f.name, err))
+			os.Rename(path, path+damagedSuffix)
+			setAside = errors.Join(setAside, fmt.Errorf("file d'attente : %s illisible, mis de côté (%v)", f.name, err))
 			continue
 		}
 		n, err := send(ctx, readings)
 		sent += n
 		if err != nil {
-			if n > 0 && n < len(readings) {
-				err = errors.Join(err, q.replace(f, readings[n:]))
+			if !isPermanent(err) {
+				if n > 0 && n < len(readings) {
+					err = errors.Join(err, q.replace(f, readings[n:]))
+				}
+				return sent, err
 			}
-			return sent, err
+			left := f
+			if n > 0 && n < len(readings) {
+				if left, err = q.rewrite(f, readings[n:]); err != nil {
+					return sent, err
+				}
+			}
+			os.Rename(filepath.Join(q.dir, left.name), filepath.Join(q.dir, left.name+refusedSuffix))
+			setAside = errors.Join(setAside, fmt.Errorf("file d'attente : %s refusé par la plateforme, mis de côté (%v)", left.name, err))
+			continue
 		}
 		if err := os.Remove(path); err != nil {
 			return sent, err
 		}
 	}
-	return sent, damaged
+	return sent, setAside
+}
+
+// Suffixes of the files set aside, which the queue no longer counts nor sends.
+const (
+	damagedSuffix = ".illisible"
+	refusedSuffix = ".refuse"
+)
+
+func isPermanent(err error) bool {
+	var p interface{ Permanent() bool }
+	return errors.As(err, &p) && p.Permanent()
 }
 
 // replace rewrites a file with the readings left, under the same time, so it keeps its place. The
 // new file is written before the old one goes: a stop in between sends a few readings twice rather
 // than losing them.
 func (q *Queue) replace(f queued, left []printer.Reading) error {
+	_, err := q.rewrite(f, left)
+	return err
+}
+
+// rewrite does the work of replace, and returns the new file.
+func (q *Queue) rewrite(f queued, left []printer.Reading) (queued, error) {
 	data, err := encode(left, false)
 	if err != nil {
-		return err
+		return queued{}, err
 	}
-	if err := writeFile(filepath.Join(q.dir, fileName(f.stamp, len(left))), data); err != nil {
-		return err
+	nf := queued{name: fileName(f.stamp, len(left)), stamp: f.stamp, readings: len(left), size: int64(len(data))}
+	if err := writeFile(filepath.Join(q.dir, nf.name), data); err != nil {
+		return queued{}, err
 	}
-	return os.Remove(filepath.Join(q.dir, f.name))
+	return nf, os.Remove(filepath.Join(q.dir, f.name))
 }
 
 func load(path string) ([]printer.Reading, error) {

@@ -258,7 +258,7 @@ func (r *runner) read(ctx context.Context, at time.Time) error {
 		return err
 	case err != nil && ctx.Err() == nil:
 		left, _ := r.s.Queue.Len()
-		r.f.Logf("Envoi interrompu : %v. %d relevé(s) en attente sur le disque.", err, left)
+		r.f.Logf("Envoi : %v. %d relevé(s) en attente sur le disque.", err, left)
 	}
 	return nil
 }
