@@ -23,6 +23,9 @@ type Writer struct {
 	keep int
 	f    *os.File
 	size int64
+	// closed is set by Close. Without it, a nil f means that a rotation could not open the new
+	// file: the next Write tries again, so that the log comes back once the disk does.
+	closed bool
 }
 
 // Open appends to the file at path. Past max bytes, the file becomes path.1, the previous path.1
@@ -61,8 +64,13 @@ func (w *Writer) open() error {
 func (w *Writer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.f == nil {
+	if w.closed {
 		return 0, os.ErrClosed
+	}
+	if w.f == nil {
+		if err := w.open(); err != nil {
+			return 0, err
+		}
 	}
 	if w.size > 0 && w.size+int64(len(p)) > w.max {
 		if err := w.rotate(); err != nil {
@@ -98,6 +106,7 @@ func (w *Writer) rotate() error {
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closed = true
 	if w.f == nil {
 		return nil
 	}

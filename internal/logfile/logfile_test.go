@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,36 @@ func TestByteOrderMarkOnNewFilesOnly(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if want := "\uFEFFprintagent démarré\nsuite\n"; string(data) != want {
 		t.Errorf("got %q, want %q: one mark at the start of a new file, none when appending", data, want)
+	}
+}
+
+// A rotation that cannot open the new file must not end the log for good: the next line tries again.
+func TestReopensAfterAFailedRotation(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write to")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "printagent.log")
+	w, err := Open(path, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	fmt.Fprint(w, "premiere ligne\n")
+	os.Remove(path)
+	os.Chmod(dir, 0o500)
+	if _, err := fmt.Fprint(w, "perdue\n"); err == nil {
+		t.Fatal("the rotation should have failed")
+	}
+	os.Chmod(dir, 0o700)
+	if _, err := fmt.Fprint(w, "retour\n"); err != nil {
+		t.Fatalf("the log should come back: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "retour\n" {
+		t.Errorf("log = %q", data)
+	}
+	w.Close()
+	if _, err := fmt.Fprint(w, "après\n"); err == nil {
+		t.Error("a closed log should stay closed")
 	}
 }
