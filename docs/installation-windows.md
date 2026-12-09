@@ -35,13 +35,9 @@ Test-NetConnection plateforme.exemple.fr -Port 443
 
 `Test-NetConnection` doit répondre `TcpTestSucceeded : True`. Sinon, la plateforme n'est pas joignable depuis cette machine (pare-feu, proxy ou DNS interne) : régler ce point avant d'installer.
 
-## 2. Retirer un ancien agent
+## 2. Déjà installé ?
 
-Si printagent est déjà installé (ses relevés restent sur la machine) :
-
-```powershell
-& "C:\Program Files\printagent\printagent.exe" service uninstall
-```
+Si printagent est déjà installé sur la machine, ne réinstallez pas : passez à [Mettre à jour](#mettre-à-jour).
 
 ## 3. Installer
 
@@ -74,8 +70,8 @@ Les mêmes plages en ignorant une adresse (ici la passerelle) :
 L'installation :
 
 - copie le programme dans `C:\Program Files\printagent` ;
-- écrit la configuration et le jeton dans `C:\ProgramData\printagent`, réservé à SYSTEM et aux administrateurs ;
-- crée le service `printagent` (LocalSystem, démarrage automatique différé) et le démarre. Windows le relance seul en cas de plantage.
+- écrit la configuration et le jeton dans `C:\ProgramData\printagent`, réservé à SYSTEM, aux administrateurs et au service ;
+- crée le service `printagent` et le démarre. Il tourne sous le compte LocalService, qui a les droits d'un simple utilisateur, en démarrage automatique différé. Windows le relance seul en cas de plantage.
 
 Par défaut : un relevé par heure, une recherche de nouvelles imprimantes toutes les 4 heures, relevés conservés 30 jours sur la machine.
 
@@ -94,6 +90,18 @@ Le journal indique le nombre d'adresses interrogées, les imprimantes trouvées,
 - **Aucune imprimante trouvée** : le journal liste les réseaux interrogés. Réinstaller en donnant les bonnes plages.
 - **Coupure réseau** : les relevés non envoyés attendent sur la machine et partent au passage suivant.
 - **Antivirus** : au besoin, autoriser `C:\Program Files\printagent\printagent.exe`.
+
+## Mettre à jour
+
+Téléchargez le nouvel exe depuis la [dernière version](https://github.com/printhub-app/printagent/releases/latest) et préparez-le comme à l'étape 1 (`Unblock-File`, `Get-FileHash`). Puis, dans un PowerShell administrateur :
+
+```powershell
+.\printagent-windows-amd64.exe service update
+& "C:\Program Files\printagent\printagent.exe" version   # doit donner la nouvelle version
+& "C:\Program Files\printagent\printagent.exe" service status
+```
+
+`service update` vérifie que la nouvelle version accepte la configuration, arrête le service, remplace le programme dans `C:\Program Files\printagent`, applique les réglages de la nouvelle version au service, puis le redémarre. La configuration, le jeton, les relevés gardés et ceux en attente d'envoi restent. Le jeton n'est pas redemandé. La dernière ligne du journal indique la version qui a démarré.
 
 ## Désinstaller
 

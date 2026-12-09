@@ -116,6 +116,7 @@ service and starts it. Then:
 printagent service status      # state, settings, archived rounds, queue, last line of the log
 printagent service stop
 printagent service start
+printagent service update      # run with the new program: replaces the installed one, keeps the rest
 printagent service uninstall   # stops and removes the service; its files stay
 printagent service run         # what the service starts; also runs in a terminal to try a config
 ```
@@ -125,10 +126,38 @@ The token comes from `PRINTAGENT_TOKEN` or `-token-file`, the SNMPv3 passwords f
 `PRINTAGENT_PROXY_PASS`: never from the command line. Without `-server`, readings are only archived.
 To change a setting, edit the config file and restart the service, or uninstall and install again.
 
+### Updating
+
+Download the new binary, then run `service update` with it, in an administrator PowerShell on
+Windows or with `sudo` elsewhere:
+
+```
+.\printagent-windows-amd64.exe service update       # Windows
+sudo ./printagent-linux-amd64 service update          # Linux (or -linux-arm64, -linux-arm)
+sudo ./printagent-darwin-arm64 service update         # macOS
+```
+
+It checks that the new version accepts the config file, stops the service, copies itself over the
+installed program, brings the service to the settings of the new version (account and folder rights
+on Windows, the unit on Linux, the job on macOS) and starts it again. The config, the token, the
+archive and the queue stay; readings that wait are sent at the next round. When the service was
+installed with `-config` or `-data`, give the same options to `update`. Then check:
+
+```
+printagent version             # the installed program, from its folder
+printagent service status      # the last line of the log names the version that started
+```
+
+By hand, the same comes down to `service stop`, replacing the program in its folder
+(`%ProgramFiles%\printagent\printagent.exe` or `/usr/local/bin/printagent`) and `service start`;
+only `update` also brings the service to the settings of the new version.
+
 **Windows** (administrator PowerShell, `printagent-windows-amd64.exe`): the program is copied to
 `%ProgramFiles%\printagent\printagent.exe`, and its files go to `%ProgramData%\printagent`, a folder
-restricted to SYSTEM and the administrators since it holds the token. The service `printagent` runs
-as LocalSystem, starts automatically (delayed, after the other services), and Windows restarts it 1
+restricted to SYSTEM, the administrators and the service itself since it holds the token. The
+service `printagent` runs as LocalService, with the rights of a plain user, under its own SID
+(`NT SERVICE\printagent`), which alone is given the folder; an install by printagent 0.3.2 or
+earlier ran as LocalSystem, and `service update` moves it. It starts automatically (delayed, after the other services), and Windows restarts it 1
 minute after a crash, 1 minute after a second one, then 5 minutes after each later one, counting
 again after a day without crash. `sc query printagent` and `services.msc` show it too.
 
@@ -143,13 +172,17 @@ Restart=always
 RestartSec=60
 RestartPreventExitStatus=3
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 ReadWritePaths=/var/lib/printagent
 ```
 
-It starts after `network-online.target`. Its output also goes to `journalctl -u printagent`.
+(an extract: the unit also protects the kernel, the clock and the cgroups.) It runs as root, which
+owns its config, but without any capability. It starts after `network-online.target`. Its output also goes to `journalctl -u printagent`.
 
 **Raspberry Pi**: Raspberry Pi OS is Debian with systemd, so the Linux service applies. Take
 `printagent-linux-arm64` on a 64-bit Raspberry Pi OS and `printagent-linux-arm` on a 32-bit one, on
