@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/gosnmp/gosnmp"
 )
 
 func TestAllowed(t *testing.T) {
@@ -94,5 +96,34 @@ func TestPrintableLatin1(t *testing.T) {
 	}
 	if got := printable([]byte{0x01, 0x02}); got != "0102" {
 		t.Errorf("binary value should be hex, got %q", got)
+	}
+}
+
+// An SNMPv1 agent fails a whole request for one missing object: the others are asked again one by one.
+func TestGetEachSNMPv1MissingObject(t *testing.T) {
+	const present, missing = ".1.3.6.1.2.1.1.1.0", ".1.3.6.1.2.1.1.9.0"
+	requests := 0
+	get := func(oids []string) (*gosnmp.SnmpPacket, error) {
+		requests++
+		for _, o := range oids {
+			if normalize(o) == missing {
+				return &gosnmp.SnmpPacket{Error: gosnmp.NoSuchName}, nil
+			}
+		}
+		vars := make([]gosnmp.SnmpPDU, len(oids))
+		for i, o := range oids {
+			vars[i] = gosnmp.SnmpPDU{Name: o, Type: gosnmp.Integer, Value: 7}
+		}
+		return &gosnmp.SnmpPacket{Variables: vars}, nil
+	}
+	vals, err := getEach(get, []string{present, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vals) != 2 || vals[0].Int != 7 || !vals[1].Missing() || vals[1].OID != missing {
+		t.Fatalf("got %+v", vals)
+	}
+	if requests != 3 {
+		t.Errorf("%d requests, want 3", requests)
 	}
 }

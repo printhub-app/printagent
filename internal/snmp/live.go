@@ -125,15 +125,29 @@ func (c *live) Get(oids ...string) ([]PDU, error) {
 	if err := check(oids...); err != nil {
 		return nil, err
 	}
-	pkt, err := c.g.Get(oids)
+	return getEach(c.g.Get, oids)
+}
+
+// getEach asks for oids in one request. SNMPv1 answers a request with a single missing object by
+// an error for the whole request: the objects are then asked one by one, so that the others are
+// not lost with it (the colour page count, missing on a monochrome HP, would hide the black one).
+func getEach(get func([]string) (*gosnmp.SnmpPacket, error), oids []string) ([]PDU, error) {
+	pkt, err := get(oids)
 	if err != nil {
 		return nil, err
 	}
 	if pkt.Error == gosnmp.NoSuchName {
-		// SNMPv1 reports a single missing object as an error for the whole request.
 		out := make([]PDU, len(oids))
 		for i, o := range oids {
 			out[i] = PDU{OID: normalize(o)}
+			if len(oids) == 1 {
+				continue
+			}
+			one, err := getEach(get, oids[i:i+1])
+			if err != nil {
+				return nil, err
+			}
+			out[i] = one[0]
 		}
 		return out, nil
 	}
