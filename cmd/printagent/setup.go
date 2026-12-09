@@ -93,6 +93,8 @@ type setupOps struct {
 	logSize func() int64
 	readLog func(offset int64) ([]string, int64, error)
 	now     func() time.Time
+	// readProgress returns where the round of the service stands.
+	readProgress func() (progressState, bool)
 	// wait waits d, and tells whether Enter was pressed meanwhile.
 	wait func(d time.Duration) bool
 }
@@ -101,8 +103,11 @@ func realOps(cfgPath, dataDir string) setupOps {
 	bin := config.DefaultPaths().Bin
 	logPath := filepath.Join(dataDir, "printagent.log")
 	return setupOps{
-		logSize:   func() int64 { return logSize(logPath) },
-		readLog:   func(offset int64) ([]string, int64, error) { return readLogFrom(logPath, offset) },
+		logSize: func() int64 { return logSize(logPath) },
+		readLog: func(offset int64) ([]string, int64, error) { return readLogFrom(logPath, offset) },
+		readProgress: func() (progressState, bool) {
+			return readProgress(filepath.Join(dataDir, "progress.json"))
+		},
 		now:       time.Now,
 		wait:      stdin.Enter,
 		installed: service.Installed,

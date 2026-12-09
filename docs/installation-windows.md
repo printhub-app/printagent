@@ -19,7 +19,7 @@ Il vous faut :
    - **Communauté SNMP** : Entrée pour garder `public`.
 4. Appuyez sur Entrée pour confirmer, puis attendez.
 
-Le programme vérifie l'adresse et le jeton avant d'installer, puis suit le premier passage de l'agent : imprimantes trouvées, relevés envoyés. Il se termine par « Tout fonctionne », ou par ce qu'il faut corriger. C'est fini : vous pouvez fermer la fenêtre. Pour ne pas attendre, appuyez sur Entrée : l'agent continue en arrière-plan.
+Le programme vérifie l'adresse et le jeton avant d'installer, puis suit le premier passage de l'agent, avec une barre de progression : adresses interrogées, imprimantes trouvées, relevés envoyés. Il se termine par « Tout fonctionne », ou par ce qu'il faut corriger. C'est fini : vous pouvez fermer la fenêtre. Vous pouvez aussi fermer la fenêtre sans attendre, ou appuyer sur Entrée : l'agent continue en arrière-plan.
 
 ## Changer un réglage, mettre à jour, désinstaller
 

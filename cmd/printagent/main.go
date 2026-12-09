@@ -556,14 +556,19 @@ func runAgent(ctx context.Context, cfg config.Config, sec secrets, dataDir strin
 		s.ArchiveDir, s.ArchiveDays = filepath.Join(dataDir, "readings"), cfg.ArchiveDays
 	}
 	s.StateFile, s.StateKey = filepath.Join(dataDir, "printers.json"), stateKey(cfg)
+	prog := &progressFile{path: filepath.Join(dataDir, "progress.json")}
 	f := agent.Funcs{
 		Local:  localPrefixes(cfg.Discovery.MaxHosts),
 		Lookup: discovery.Lookup,
 		Discover: func(ctx context.Context, addrs []netip.Addr) []discovery.Result {
-			return discovery.Discover(ctx, addrs, cfg.Discovery.Concurrency, cfg.Discovery.Rate, probe)
+			return discovery.DiscoverProgress(ctx, addrs, cfg.Discovery.Concurrency, cfg.Discovery.Rate, probe,
+				func(pass, done, total, printers int) {
+					prog.set(progressState{Phase: "discover", Pass: pass, Done: done, Total: total, Printers: printers})
+				})
 		},
-		Read: conn.read,
-		Logf: logf,
+		Progress: func(done, total int) { prog.set(progressState{Phase: "read", Done: done, Total: total}) },
+		Read:     conn.read,
+		Logf:     logf,
 	}
 	if cfg.Server != "" {
 		up, err := newSender(cfg.Server, cfg.AllowHTTP, sec.token, cfg.Proxy, sec.proxyPass)

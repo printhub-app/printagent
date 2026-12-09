@@ -77,11 +77,22 @@ func (w *wizard) follow(offset int64, withServer, first bool) {
 	timeout := restartTimeout
 	if first {
 		timeout = firstRoundTimeout
-		w.printf("\nPremier passage de l'agent, une à quelques minutes (Entrée pour fermer sans attendre) :\n")
+		w.printf("\nPremier passage de l'agent, une à quelques minutes.\n")
 	} else {
-		w.printf("\nRedémarrage de l'agent (Entrée pour ne pas attendre) :\n")
+		w.printf("\nRedémarrage de l'agent.\n")
 	}
-	deadline := w.ops.now().Add(timeout)
+	w.printf("Vous pouvez fermer cette fenêtre à tout moment : l'agent continue en arrière-plan.\n" +
+		"Entrée arrête le suivi.\n\n")
+	started := w.ops.now()
+	deadline := started.Add(timeout)
+	shown := 0 // length of the progress line on screen
+	clear := func() {
+		if shown > 0 {
+			w.printf("\r%s\r", strings.Repeat(" ", shown))
+			shown = 0
+		}
+	}
+	defer clear()
 	for w.ops.now().Before(deadline) {
 		lines, next, err := w.ops.readLog(offset)
 		if err == nil {
@@ -92,6 +103,7 @@ func (w *wizard) follow(offset int64, withServer, first bool) {
 			if l == "" || l == "printagent arrêté." {
 				continue
 			}
+			clear()
 			w.printf("  %s\n", l)
 			var printers int
 			switch {
@@ -122,11 +134,20 @@ func (w *wizard) follow(offset int64, withServer, first bool) {
 				return
 			}
 		}
+		if st, ok := w.ops.readProgress(); ok && !st.At.Before(started.Add(-time.Second)) &&
+			w.ops.now().Sub(st.At) < 15*time.Second && st.Done < st.Total {
+			line := "  " + progressLine(st)
+			pad := max(0, shown-len([]rune(line)))
+			w.printf("\r%s%s", line, strings.Repeat(" ", pad))
+			shown = len([]rune(line)) + pad
+		}
 		if w.ops.wait(time.Second) {
+			clear()
 			w.printf("Suivi arrêté : l'agent continue en arrière-plan.\n")
 			return
 		}
 	}
+	clear()
 	w.printf("\nLe passage n'est pas encore fini (grand réseau ou imprimantes lentes) : il continue en\n" +
 		"arrière-plan. Les relevés apparaîtront sur la plateforme d'ici quelques minutes.\n")
 }

@@ -37,6 +37,8 @@ type fakeSystem struct {
 	// enterAt is the second of the wait when Enter is pressed; 0: never.
 	enterAt int
 	waits   int
+	// progress is what the service would say of its round, at each wait.
+	progress []progressState
 }
 
 func (f *fakeSystem) ops() setupOps {
@@ -83,6 +85,14 @@ func (f *fakeSystem) ops() setupOps {
 			return f.log[offset : offset+1], offset + 1, nil
 		},
 		now: func() time.Time { return f.clock },
+		readProgress: func() (progressState, bool) {
+			if f.waits >= len(f.progress) {
+				return progressState{}, false
+			}
+			st := f.progress[f.waits]
+			st.At = f.clock
+			return st, true
+		},
 		wait: func(d time.Duration) bool {
 			f.clock = f.clock.Add(d)
 			f.waits++
@@ -400,4 +410,24 @@ func TestLineReader(t *testing.T) {
 		t.Error("Enter should be seen")
 	}
 	pw.Close()
+}
+
+func TestWizardFollowProgress(t *testing.T) {
+	f := &fakeSystem{
+		progress: []progressState{
+			{Phase: "discover", Pass: 1, Done: 255, Total: 510, Printers: 7},
+			{Phase: "discover", Pass: 2, Done: 100, Total: 480, Printers: 9},
+		},
+		log:     []string{"", "", "2026-12-09 15:00:20 Recherche terminée : 9 imprimante(s)."},
+		enterAt: 4,
+	}
+	w, out := newTestWizard(f, nil, nil)
+	w.follow(0, true, true)
+	o := out.String()
+	for _, want := range []string{"fermer cette fenêtre à tout moment", "Recherche [##########..........]  50 %  255/510 adresses, 7 imprimante(s)",
+		"2e essai", "\r  Recherche terminée : 9 imprimante(s)."} {
+		if !strings.Contains(o, want) {
+			t.Errorf("output lacks %q\n%q", want, o)
+		}
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,5 +161,28 @@ func TestParseRefusesHugeRanges(t *testing.T) {
 	}
 	if got := hostCount(netip.MustParsePrefix("0.0.0.0/0")); got != math.MaxInt32 {
 		t.Errorf("hostCount(/0) = %d", got)
+	}
+}
+
+func TestDiscoverProgress(t *testing.T) {
+	defer func(d time.Duration) { wakeDelay = d }(wakeDelay)
+	wakeDelay = 0
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")}
+	probe := func(_ context.Context, addr string) (Result, bool) {
+		return Result{Address: addr, Printer: true}, addr == "192.0.2.2"
+	}
+	var calls [][4]int
+	DiscoverProgress(context.Background(), addrs, 2, 0, probe, func(pass, done, total, printers int) {
+		calls = append(calls, [4]int{pass, done, total, printers})
+	})
+	want := [][4]int{{1, 3, 3, 1}, {2, 2, 2, 1}}
+	got := [][4]int{}
+	for i, c := range calls {
+		if i+1 == len(calls) || calls[i+1][0] != c[0] {
+			got = append(got, c)
+		}
+	}
+	if len(calls) != 5 || !slices.Equal(got, want) {
+		t.Errorf("progress calls %v, last of each pass %v, want %v", calls, got, want)
 	}
 }

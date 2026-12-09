@@ -123,7 +123,8 @@ which it lists) and the SNMP community. It tries the platform with the token bef
 refused token is asked again, and an unreachable platform offers to try again, change the address
 or the token, go through a proxy, or go on anyway, with the likely cause of the failure (name,
 firewall, proxy or certificate). A summary comes last, before anything is written. Once the service
-is installed, it follows the first round in the log (printers found, readings sent) and ends on
+is installed, it follows the first round in the log, with a progress bar of the discovery and the
+readings (addresses probed, printers found so far), and ends on
 "everything works" or on what to fix, within four minutes; after an update or a change, it ends as
 soon as the restarted agent has sent its readings. Enter stops the wait at any time; the agent goes
 on in the background.
@@ -292,6 +293,7 @@ FileVault, it starts only once the disk is unlocked at boot.
 | `readings/YYYYMMDD-HHMMSS.json` | One file per round, same JSON as `scan -o` |
 | `queue/` | Readings the platform has not received yet |
 | `printers.json` | Printers found, read at once after a restart |
+| `progress.json` | Where the current discovery or reading stands, shown by the wizard |
 
 ### Config file
 

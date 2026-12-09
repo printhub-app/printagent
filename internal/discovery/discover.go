@@ -28,12 +28,33 @@ var wakeDelay = 10 * time.Second
 // probes started per second, probes the silent ones a second time, then returns the devices that
 // answered, sorted by address.
 func Discover(ctx context.Context, addrs []netip.Addr, concurrency, rate int, probe Prober) []Result {
+	return DiscoverProgress(ctx, addrs, concurrency, rate, probe, nil)
+}
+
+// Progress is told, after each probe, which pass runs (1, or 2 for the silent addresses probed
+// again), how many of its addresses are done, out of how many, and how many printers answered so
+// far.
+type Progress func(pass, done, total, printers int)
+
+// DiscoverProgress is Discover, telling its progress; progress may be nil.
+func DiscoverProgress(ctx context.Context, addrs []netip.Addr, concurrency, rate int, probe Prober, progress Progress) []Result {
 	start := time.Now()
-	out, silent := probeAll(ctx, addrs, concurrency, rate, probe)
+	printers := 0
+	report := func(pass int, total int) func(done int, r *Result) {
+		return func(done int, r *Result) {
+			if r != nil && r.Printer {
+				printers++
+			}
+			if progress != nil {
+				progress(pass, done, total, printers)
+			}
+		}
+	}
+	out, silent := probeAll(ctx, addrs, concurrency, rate, probe, report(1, len(addrs)))
 	if len(silent) > 0 && ctx.Err() == nil {
 		select {
 		case <-time.After(time.Until(start.Add(wakeDelay))):
-			again, _ := probeAll(ctx, silent, concurrency, rate, probe)
+			again, _ := probeAll(ctx, silent, concurrency, rate, probe, report(2, len(silent)))
 			out = append(out, again...)
 		case <-ctx.Done():
 		}
@@ -47,7 +68,9 @@ func Discover(ctx context.Context, addrs []netip.Addr, concurrency, rate int, pr
 }
 
 // probeAll returns the devices that answered and, in address order, the addresses that did not.
-func probeAll(ctx context.Context, addrs []netip.Addr, concurrency, rate int, probe Prober) ([]Result, []netip.Addr) {
+// done, when not nil, is called under the lock after each probe, with the count of probes done and
+// the device that answered, if any.
+func probeAll(ctx context.Context, addrs []netip.Addr, concurrency, rate int, probe Prober, done func(int, *Result)) ([]Result, []netip.Addr) {
 	if concurrency < 1 {
 		concurrency = 1
 	}
@@ -63,6 +86,7 @@ func probeAll(ctx context.Context, addrs []netip.Addr, concurrency, rate int, pr
 		wg     sync.WaitGroup
 		out    []Result
 		silent []netip.Addr
+		count  int
 	)
 loop:
 	for _, a := range addrs {
@@ -83,11 +107,16 @@ loop:
 			defer wg.Done()
 			defer func() { <-sem }()
 			answered := false
+			var found *Result
 			defer func() {
+				mu.Lock()
+				defer mu.Unlock()
 				if !answered {
-					mu.Lock()
 					silent = append(silent, a)
-					mu.Unlock()
+				}
+				count++
+				if done != nil {
+					done(count, found)
 				}
 			}()
 			// One device with a broken SNMP stack must not bring the whole scan down.
@@ -97,7 +126,7 @@ loop:
 				}
 			}()
 			if r, ok := probe(ctx, a.String()); ok {
-				answered = true
+				answered, found = true, &r
 				mu.Lock()
 				out = append(out, r)
 				mu.Unlock()

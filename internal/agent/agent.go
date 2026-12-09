@@ -47,6 +47,8 @@ type Funcs struct {
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
 	Logf  func(format string, args ...any)
+	// Progress, when set, is told how many printers of the round are read, out of how many.
+	Progress func(done, total int)
 }
 
 // found is a printer to read: the host name it was found under, if any, so that its address can
@@ -242,6 +244,9 @@ func (r *runner) read(ctx context.Context, at time.Time) error {
 			p.seen = at
 		}
 		readings = append(readings, reading)
+		if r.f.Progress != nil {
+			r.f.Progress(i+1, len(r.found))
+		}
 	}
 	r.f.Logf("Relevé de %d imprimante(s).", len(readings))
 	r.saveState()
