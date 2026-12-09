@@ -278,8 +278,8 @@ func SecureDir(dir string) error {
 	case !info.IsDir():
 		return fmt.Errorf("%s n'est pas un dossier", dir)
 	case !strings.Contains(strings.ToLower(filepath.Base(filepath.Clean(dir))), "printagent"):
-		return fmt.Errorf("%s existe déjà et n'est pas propre à printagent : ses droits seraient restreints au service. Indiquer un dossier à part, par exemple %s",
-			dir, filepath.Join(dir, "printagent"))
+		return fmt.Errorf("dossier existant qui n'est pas propre à printagent, ses droits seraient restreints au service : indiquer un dossier à part, par exemple %s",
+			filepath.Join(dir, "printagent"))
 	}
 	return secureDir(dir)
 }

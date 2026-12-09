@@ -45,7 +45,10 @@ type Spec struct {
 }
 
 // UnitFile is the systemd unit of the agent: started once the network is up, restarted a minute
-// after a crash but not after ExitFatal, and allowed to write in its data directory only.
+// after a crash but not after ExitFatal, and allowed to write in its data directory only. It runs
+// as root, which owns the config and secrets, but without any capability: root then reads and
+// writes only the files it owns, and cannot load modules, change the clock or open raw sockets.
+// AF_NETLINK lists the network interfaces, to find the local networks.
 func UnitFile(spec Spec) string {
 	// systemd expands %x specifiers everywhere, and $VAR in ExecStart: both are doubled to stay as
 	// written.
@@ -64,9 +67,26 @@ Restart=always
 RestartSec=60
 RestartPreventExitStatus=%d
 NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+UMask=0077
 ReadWritePaths=%s
 
 [Install]
