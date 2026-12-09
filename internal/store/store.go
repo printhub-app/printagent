@@ -112,7 +112,17 @@ func writeFile(path string, data []byte) error {
 		os.Remove(f.Name())
 		return err
 	}
+	syncDir(filepath.Dir(path))
 	return nil
+}
+
+// syncDir makes a rename survive a power cut, where the file system needs it. It is best effort:
+// Windows cannot sync a folder, and its renames do not need it.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
 }
 
 const tempPrefix = ".tmp-"
