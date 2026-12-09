@@ -143,6 +143,11 @@ func Send(ctx context.Context, cfg Config, readings []printer.Reading) (Result, 
 	return res, nil
 }
 
+// noRedirect keeps the token where it was meant to go: a redirect could take it to plain HTTP, and
+// a POST that follows one turns into a GET without its body anyway. The redirect is reported
+// instead, with the address to give.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 func withDefaults(cfg Config) Config {
 	if cfg.BatchSize <= 0 || cfg.BatchSize > 500 {
 		cfg.BatchSize = defaultBatchSize
@@ -159,7 +164,7 @@ func withDefaults(cfg Config) Config {
 		if cfg.Proxy != nil {
 			t.Proxy = http.ProxyURL(cfg.Proxy)
 		}
-		cfg.Client = &http.Client{Timeout: cfg.Timeout, Transport: t}
+		cfg.Client = &http.Client{Timeout: cfg.Timeout, Transport: t, CheckRedirect: noRedirect}
 	}
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleep
@@ -258,6 +263,8 @@ func post(ctx context.Context, cfg Config, body []byte) (reply, error) {
 		return rep, nil
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return reply{}, ErrUnauthorized
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return reply{}, fmt.Errorf("plateforme : réponse HTTP %d, redirection vers %q : indiquer directement cette adresse", resp.StatusCode, resp.Header.Get("Location"))
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return reply{}, retryable{err: statusError(resp.StatusCode, data), after: retryAfter(resp.Header.Get("Retry-After"))}
 	default:

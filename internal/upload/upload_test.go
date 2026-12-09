@@ -230,3 +230,23 @@ func TestSendThroughProxy(t *testing.T) {
 		t.Errorf("the proxy saw %q, want %q", seen, want)
 	}
 }
+
+func TestDoesNotFollowRedirects(t *testing.T) {
+	var leaked bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("Authorization") != ""
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+endpointPath, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	cfg := Config{Endpoint: srv.URL + endpointPath, Token: "pha_test_token"}
+	_, err := Send(context.Background(), cfg, readings(1))
+	if err == nil || !strings.Contains(err.Error(), target.URL) {
+		t.Errorf("a redirect should be reported with its address: %v", err)
+	}
+	if leaked {
+		t.Error("the token followed the redirect")
+	}
+}
