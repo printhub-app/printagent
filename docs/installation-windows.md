@@ -19,11 +19,11 @@ Il vous faut :
    - **Communauté SNMP** : Entrée pour garder `public`.
 4. Appuyez sur Entrée pour confirmer, puis attendez.
 
-Le programme vérifie l'adresse et le jeton avant d'installer, puis suit le premier passage de l'agent : imprimantes trouvées, relevés envoyés. Il se termine par « Tout fonctionne », ou par ce qu'il faut corriger. C'est fini : vous pouvez fermer la fenêtre.
+Le programme vérifie l'adresse et le jeton avant d'installer, puis suit le premier passage de l'agent : imprimantes trouvées, relevés envoyés. Il se termine par « Tout fonctionne », ou par ce qu'il faut corriger. C'est fini : vous pouvez fermer la fenêtre. Pour ne pas attendre, appuyez sur Entrée : l'agent continue en arrière-plan.
 
 ## Changer un réglage, mettre à jour, désinstaller
 
-Double-cliquez à nouveau sur l'exe : le même, ou une nouvelle version pour mettre à jour. Le programme voit que l'agent est installé et propose de changer l'adresse, le jeton, les plages ou la communauté, de mettre à jour, ou de désinstaller. Les relevés et les réglages sont gardés ; rien n'est réinstallé.
+Double-cliquez à nouveau sur l'exe : le même, ou une nouvelle version pour mettre à jour. Le programme voit que l'agent est installé et propose de changer l'adresse, le jeton, les plages ou la communauté, de mettre à jour, ou de désinstaller. Les relevés et les réglages sont gardés ; rien n'est réinstallé. L'agent relit aussitôt les imprimantes qu'il connaît : la fenêtre confirme l'envoi en quelques secondes.
 
 ## Si quelque chose ne va pas
 
