@@ -126,6 +126,16 @@ func (f *snmpFlags) register(fs *flag.FlagSet) {
 }
 
 func (f *snmpFlags) validate() error {
+	// The port goes into 16 bits: 70000 would have become 4464 without a word.
+	if f.port < 1 || f.port > 65535 {
+		return fmt.Errorf("-port : %d hors limites (1 à 65535)", f.port)
+	}
+	if f.timeout <= 0 {
+		return errors.New("-timeout : une durée positive, par exemple 3s")
+	}
+	if f.retries < 0 {
+		return errors.New("-retries : 0 ou plus")
+	}
 	switch f.version {
 	case "1", "2c":
 		return nil
@@ -227,6 +237,9 @@ func (f *scanFlags) settings() config.Discovery {
 }
 
 func discover(ctx context.Context, conn snmpConn, df *scanFlags, specs []string) ([]discovery.Result, error) {
+	if df.probeTimeout <= 0 || df.maxHosts < 1 {
+		return nil, errors.New("-probe-timeout et -max-hosts : des valeurs positives")
+	}
 	if len(specs) == 0 {
 		nets, err := discovery.LocalNetworks(df.maxHosts)
 		if err != nil || len(nets) == 0 {
@@ -715,8 +728,8 @@ func output(path string, v any, pretty bool) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := writeJSON(f, v, pretty); err != nil {
+	// A full disk can show only when the file is closed.
+	if err := errors.Join(writeJSON(f, v, pretty), f.Close()); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "Écrit dans %s\n", path)

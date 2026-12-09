@@ -126,3 +126,22 @@ func TestReport(t *testing.T) {
 		}
 	}
 }
+
+func TestSNMPFlagsValidate(t *testing.T) {
+	ok := snmpFlags{version: "2c", port: 161, timeout: time.Second, retries: 1}
+	if err := ok.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]snmpFlags{
+		"port 0":     {version: "2c", port: 0, timeout: time.Second},
+		"port 70000": {version: "2c", port: 70000, timeout: time.Second},
+		"timeout 0":  {version: "2c", port: 161},
+		"retries -1": {version: "2c", port: 161, timeout: time.Second, retries: -1},
+		"version 4":  {version: "4", port: 161, timeout: time.Second},
+		"v3 no user": {version: "3", port: 161, timeout: time.Second},
+	} {
+		if err := f.validate(); err == nil {
+			t.Errorf("%s should be refused", name)
+		}
+	}
+}
