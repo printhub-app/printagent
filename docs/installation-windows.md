@@ -15,10 +15,10 @@ printagent relève les compteurs et les niveaux de consommables des imprimantes 
 - Le **jeton de l'agent** (`pha_…`), transmis à part.
 - Réseau, en sortie uniquement :
 
-| Vers | Protocole | Port |
-|---|---|---|
-| Imprimantes | SNMP (UDP) | 161 |
-| `plateforme.exemple.fr` | HTTPS (TCP) | 443 |
+| Usage | Vers | Protocole | Port |
+|---|---|---|---|
+| Interroger les imprimantes | Imprimantes | SNMP (UDP) | 161 |
+| Envoyer les relevés à la plateforme | `plateforme.exemple.fr` | HTTPS (TCP) | 443 |
 
 Aucun port à ouvrir en entrée.
 
@@ -53,7 +53,13 @@ $env:PRINTAGENT_TOKEN = Read-Host "Jeton de l'agent"
 Remove-Item Env:PRINTAGENT_TOKEN
 ```
 
-Sans plage indiquée, l'agent cherche les imprimantes sur le réseau local de la machine. Pour viser des plages précises, les ajouter **à la fin**, après les options :
+Sans plage indiquée, l'agent cherche les imprimantes sur le réseau local de la machine. Pour viser des plages précises, les ajouter **à la fin**, après les options, séparées par des espaces (adresse seule, plage `/24` ou nom d'hôte) :
+
+```powershell
+.\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr 192.168.10.0/24 192.168.11.0/24
+```
+
+Les mêmes plages en ignorant une adresse (ici la passerelle) :
 
 ```powershell
 .\printagent-windows-amd64.exe service install -server https://plateforme.exemple.fr -exclude 192.168.10.1 192.168.10.0/24 192.168.11.0/24
