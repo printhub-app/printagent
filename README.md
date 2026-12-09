@@ -9,7 +9,9 @@ status, and sends them to a print fleet monitoring platform.
 
 Static binaries for Windows, macOS and Linux (including the Raspberry Pi), with their SHA-256 in
 `SHA256SUMS`, are on the [releases page](https://github.com/printhub-app/printagent/releases/latest).
-Installing on Windows, step by step and in French: [docs/installation-windows.md](docs/installation-windows.md).
+On Windows, a double click on the exe starts a guided install; on Linux, the Raspberry Pi and macOS,
+`sudo printagent setup` does the same (see [Guided install](#guided-install)). Step by step, in
+French: [Windows](docs/installation-windows.md), [Linux, Raspberry Pi and macOS](docs/installation-linux-macos.md).
 
 ## What it can and cannot do
 
@@ -167,8 +169,9 @@ Editing the config file, then `service stop` and `service start`, also works.
 
 ### Updating
 
-Download the new binary, then run `service update` with it, in an administrator PowerShell on
-Windows or with `sudo` elsewhere:
+Download the new binary, then run `setup` with it and choose to update (a double click on Windows,
+`sudo ./printagent-… setup` elsewhere), or run `service update` with it, in an administrator
+PowerShell on Windows or with `sudo` elsewhere:
 
 ```
 .\printagent-windows-amd64.exe service update       # Windows

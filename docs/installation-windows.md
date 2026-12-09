@@ -8,6 +8,8 @@ printagent relève les compteurs et les niveaux de consommables des imprimantes 
 | Fichier | `printagent-windows-amd64.exe` |
 | Empreinte | dans `SHA256SUMS`, à côté de l'exe sur la page de la version |
 
+Linux, Raspberry Pi et macOS : [installation-linux-macos.md](installation-linux-macos.md).
+
 ## Prérequis
 
 - Une machine Windows allumée en permanence, sur le réseau des imprimantes.
