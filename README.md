@@ -98,7 +98,9 @@ cut short) carries a warning saying it is incomplete.
 - **Queue**: with a platform, each round goes to `queue/` in the data directory, then the queue is
   sent, oldest first. What the platform did not take stays on disk, in order, for the next round,
   across restarts. Past 50,000 readings or 200 MB, the oldest files are dropped, with a line in the
-  log.
+  log. A file that cannot be read is renamed `.illisible`, and one the platform refuses for good
+  (HTTP 400, 413 or 422, which would come back the same) is renamed `.refuse`: both stay on disk to
+  be looked at, and the files after them still go.
 - A refused token stops the agent: waiting will not fix it. As a service, it then exits with code
   3, which neither Windows nor systemd restarts; under launchd, which would, it exits 0 instead,
   after writing the reason in the log. An invalid config file does the same.
@@ -259,7 +261,8 @@ does it in a loop every `-interval` (15 minutes by default), until stopped.
   `-allow-http` on a test network.
 - Readings go in batches of 200 with the agent version, host name and system. A network error, a
   server error or a "too many requests" answer is retried three times (after 2, 4 and 8 seconds,
-  or the `Retry-After` delay); a refused token stops at once. In `run` mode and as a service,
+  or the `Retry-After` delay); a refused token stops at once. A redirect is not followed, so that
+  the token never leaves for another address: the agent reports it, with the address to give. In `run` mode and as a service,
   readings that could not be sent wait in the queue on disk (`-data`, by default the configuration
   folder of the user for `run`) and go with the next round.
 - The platform answers with the number of readings accepted and refused, and why, and of those it
