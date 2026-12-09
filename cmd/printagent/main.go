@@ -1,8 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -126,7 +127,7 @@ func exit(err error) {
 	}
 	if pauseOnExit {
 		fmt.Print("\nAppuyez sur Entrée pour fermer cette fenêtre.")
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		stdin.Line()
 	}
 	os.Exit(code)
 }
@@ -554,6 +555,7 @@ func runAgent(ctx context.Context, cfg config.Config, sec secrets, dataDir strin
 	if cfg.ArchiveDays > 0 {
 		s.ArchiveDir, s.ArchiveDays = filepath.Join(dataDir, "readings"), cfg.ArchiveDays
 	}
+	s.StateFile, s.StateKey = filepath.Join(dataDir, "printers.json"), stateKey(cfg)
 	f := agent.Funcs{
 		Local:  localPrefixes(cfg.Discovery.MaxHosts),
 		Lookup: discovery.Lookup,
@@ -586,6 +588,15 @@ func runAgent(ctx context.Context, cfg config.Config, sec secrets, dataDir strin
 	}
 	logf("printagent arrêté.")
 	return nil
+}
+
+// stateKey names the settings that decide which printers are found, so that a change of them
+// starts with a new discovery. The community is in it, hashed with the rest.
+func stateKey(cfg config.Config) string {
+	b, _ := json.Marshal([]any{cfg.Targets, cfg.Exclude, cfg.Discovery.MaxHosts,
+		cfg.SNMP.Version, cfg.SNMP.Community, cfg.SNMP.Port, cfg.SNMP.V3User})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // localPrefixes lists the networks of the machine, looked up at each discovery: they can come late

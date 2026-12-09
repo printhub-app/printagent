@@ -126,3 +126,12 @@ func syncDir(dir string) {
 }
 
 const tempPrefix = ".tmp-"
+
+// SaveJSON writes v as JSON at path, under a temporary name first.
+func SaveJSON(path string, v any) error {
+	data, err := encode(v, true)
+	if err != nil {
+		return err
+	}
+	return writeFile(path, data)
+}

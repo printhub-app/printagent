@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -213,5 +214,51 @@ func TestLocalNetworkLateAfterBoot(t *testing.T) {
 	}
 	if got := strings.Join(w.reads[1], " ") + "|" + strings.Join(w.reads[2], " "); got != "10.0.0.1|10.0.0.1" {
 		t.Errorf("reads = %v", w.reads)
+	}
+}
+
+func TestRestartReadsKnownPrinters(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "printers.json")
+	targets, _ := discovery.Parse([]string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}, 100)
+	s := Settings{Targets: targets, MaxHosts: 100, ReadInterval: time.Hour, DiscoverInterval: 4 * time.Hour,
+		StateFile: state, StateKey: "a"}
+
+	// First run: a discovery at 0h, readings at 0h and 1h.
+	w, ctx := newWorld(t, 2)
+	if err := Run(ctx, s, w.funcs()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.discover) != 1 {
+		t.Fatalf("first run: %q", w.discover)
+	}
+
+	// Restarted at 1h30 (an update): the known printers are read at once, and the next discovery
+	// comes at 4h, as it would have without the restart.
+	w2, ctx2 := newWorld(t, 4)
+	w2.now = w.now.Add(30 * time.Minute)
+	w2.start = w.start
+	if err := Run(ctx2, s, w2.funcs()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"4h 10.0.0.1 10.0.0.2 10.0.0.3"}; !slices.Equal(w2.discover, want) {
+		t.Errorf("discoveries after the restart = %q, want %q", w2.discover, want)
+	}
+	if got := strings.Join(w2.reads[2], " "); got != "10.0.0.1 10.0.0.3" {
+		t.Errorf("read at once after the restart: %q (reads %v)", got, w2.reads)
+	}
+	if !strings.Contains(strings.Join(w2.logs, "\n"), "2 imprimante(s) connue(s)") {
+		t.Errorf("the log should say the printers are known:\n%s", strings.Join(w2.logs, "\n"))
+	}
+
+	// Other settings (new ranges): a discovery at once.
+	s.StateKey = "b"
+	w3, ctx3 := newWorld(t, 1)
+	w3.now, w3.start = w2.now, w.start
+	startHour := w3.hour()
+	if err := Run(ctx3, s, w3.funcs()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w3.discover) != 1 || !strings.HasPrefix(w3.discover[0], fmt.Sprintf("%dh ", startHour)) {
+		t.Errorf("new settings should start with a discovery: %q", w3.discover)
 	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -35,6 +34,9 @@ type fakeSystem struct {
 	// log is what the service writes after a start, handed out one line per second.
 	log   []string
 	clock time.Time
+	// enterAt is the second of the wait when Enter is pressed; 0: never.
+	enterAt int
+	waits   int
 }
 
 func (f *fakeSystem) ops() setupOps {
@@ -80,8 +82,12 @@ func (f *fakeSystem) ops() setupOps {
 			}
 			return f.log[offset : offset+1], offset + 1, nil
 		},
-		now:   func() time.Time { return f.clock },
-		sleep: func(d time.Duration) { f.clock = f.clock.Add(d) },
+		now: func() time.Time { return f.clock },
+		wait: func(d time.Duration) bool {
+			f.clock = f.clock.Add(d)
+			f.waits++
+			return f.enterAt > 0 && f.waits >= f.enterAt
+		},
 	}
 }
 
@@ -89,7 +95,7 @@ func (f *fakeSystem) ops() setupOps {
 func newTestWizard(f *fakeSystem, lines []string, secretAnswers []string) (*wizard, *strings.Builder) {
 	out := &strings.Builder{}
 	w := &wizard{
-		in:      bufio.NewReader(strings.NewReader(strings.Join(lines, "\n") + "\n")),
+		in:      newLineReader(strings.NewReader(strings.Join(lines, "\n") + "\n")),
 		out:     out,
 		ops:     f.ops(),
 		cfgPath: filepath.Join("conf", "config.json"),
@@ -185,7 +191,7 @@ func TestWizardInstallHTTPAndCancel(t *testing.T) {
 func TestWizardAborted(t *testing.T) {
 	f := &fakeSystem{goodToken: "bon-jeton", reachable: true}
 	w, _ := newTestWizard(f, []string{"https://printhub.test-agent.fr"}, []string{"bon-jeton"})
-	w.in = bufio.NewReader(strings.NewReader("https://printhub.test-agent.fr\n"))
+	w.in = newLineReader(strings.NewReader("https://printhub.test-agent.fr\n"))
 	if err := w.run(); !errors.Is(err, errAborted) || len(f.installs) != 0 {
 		t.Errorf("closed input: err %v, installs %d", err, len(f.installs))
 	}
@@ -314,7 +320,7 @@ func TestWizardFollow(t *testing.T) {
 	for _, c := range cases {
 		f := &fakeSystem{log: c.log}
 		w, out := newTestWizard(f, nil, nil)
-		w.follow(0, true)
+		w.follow(0, true, true)
 		if !strings.Contains(out.String(), c.want) {
 			t.Errorf("log %q: output lacks %q\n%s", c.log, c.want, out)
 		}
@@ -354,4 +360,44 @@ func TestExplainNetError(t *testing.T) {
 	if explainNetError(errors.New("plateforme : réponse HTTP 500")) != "" {
 		t.Error("an HTTP error needs no network hint")
 	}
+}
+
+func TestWizardFollowRestart(t *testing.T) {
+	f := &fakeSystem{log: []string{
+		"2026-12-09 15:00:00 printagent arrêté.",
+		"2026-12-09 15:00:01 printagent 0.3.5 démarré.",
+		"2026-12-09 15:00:01 12 imprimante(s) connue(s) depuis la recherche du 09/12/2026 à 14:00, prochaine recherche le 09/12/2026 à 18:00.",
+		"2026-12-09 15:00:20 Relevé de 12 imprimante(s).",
+		"2026-12-09 15:00:21 Envoyé à la plateforme : 12 relevé(s), 12 accepté(s), 0 refusé(s).",
+	}}
+	w, out := newTestWizard(f, nil, nil)
+	w.follow(0, true, false)
+	if !strings.Contains(out.String(), "l'agent a redémarré et ses relevés sont arrivés") || strings.Contains(out.String(), "arrêté.") {
+		t.Errorf("restart:\n%s", out)
+	}
+
+	f = &fakeSystem{log: []string{"2026-12-09 15:00:01 Recherche des imprimantes sur 510 adresse(s)."}, enterAt: 3}
+	w, out = newTestWizard(f, nil, nil)
+	w.follow(0, true, false)
+	if !strings.Contains(out.String(), "Suivi arrêté") || f.waits != 3 {
+		t.Errorf("Enter should stop the wait at once (%d waits):\n%s", f.waits, out)
+	}
+}
+
+func TestLineReader(t *testing.T) {
+	pr, pw := io.Pipe()
+	r := newLineReader(pr)
+	if r.Enter(10 * time.Millisecond) {
+		t.Fatal("nothing typed yet")
+	}
+	go pw.Write([]byte("5\n"))
+	// The line typed after a wait goes to the next question, not lost.
+	if s, err := r.Line(); err != nil || s != "5\n" {
+		t.Errorf("Line = %q, %v", s, err)
+	}
+	go pw.Write([]byte("\n"))
+	if !r.Enter(time.Second) {
+		t.Error("Enter should be seen")
+	}
+	pw.Close()
 }

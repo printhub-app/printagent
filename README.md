@@ -95,6 +95,11 @@ cut short) carries a warning saying it is incomplete.
 - **Readings** of the printers found, at start, then every read interval (1 hour for the service,
   `-interval` for `run`). A reading costs a few dozen SNMP packets per printer. Host names are
   resolved again at each reading; a name that does not resolve is logged and skipped for the round.
+- **Known printers**: the printers found are kept in `printers.json` in the data directory. After
+  a restart (an update, a change of settings, a reboot), the agent reads them at once and searches
+  again when the discovery was due, instead of querying the whole range first. The list is used
+  only when the targets, exclusions and SNMP settings are those it was found with, and for a week
+  at most.
 - **Archive**: each round is written as `readings/YYYYMMDD-HHMMSS.json` (local time) in the data
   directory, in the same JSON as `scan -o`, and removed after the archive days (30 for the
   service; none for `run` unless `-archive-days` is given). It works without a platform: the
@@ -119,7 +124,9 @@ refused token is asked again, and an unreachable platform offers to try again, c
 or the token, go through a proxy, or go on anyway, with the likely cause of the failure (name,
 firewall, proxy or certificate). A summary comes last, before anything is written. Once the service
 is installed, it follows the first round in the log (printers found, readings sent) and ends on
-"everything works" or on what to fix, within four minutes; it does the same after a change.
+"everything works" or on what to fix, within four minutes; after an update or a change, it ends as
+soon as the restarted agent has sent its readings. Enter stops the wait at any time; the agent goes
+on in the background.
 
 On Windows, a double click on `printagent.exe` starts it: without arguments, in a console window of
 its own, the program runs `setup` instead of printing its help. It asks for administrator rights
@@ -284,6 +291,7 @@ FileVault, it starts only once the disk is unlocked at boot.
 | `printagent.log` (and `.1` to `.3`) | Log, rotated at 5 MB |
 | `readings/YYYYMMDD-HHMMSS.json` | One file per round, same JSON as `scan -o` |
 | `queue/` | Readings the platform has not received yet |
+| `printers.json` | Printers found, read at once after a restart |
 
 ### Config file
 

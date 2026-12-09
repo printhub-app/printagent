@@ -15,8 +15,11 @@ import (
 // that the window shows that it works (printers found, readings received by the platform) or why
 // not, before it closes.
 
-// firstRoundTimeout bounds the wait; a round on a large range can take longer, and goes on.
-const firstRoundTimeout = 4 * time.Minute
+// The wait is bounded: a round on a large range can take longer, and goes on in the background.
+const (
+	firstRoundTimeout = 4 * time.Minute
+	restartTimeout    = 2 * time.Minute
+)
 
 // readLogFrom returns the complete lines written to the log after offset, and the offset after them.
 func readLogFrom(path string, offset int64) ([]string, int64, error) {
@@ -66,12 +69,19 @@ func stripTime(line string) string {
 	return line
 }
 
-// follow shows the lines of the first round from offset, until the readings are sent (or read,
-// without a platform), the agent stops on an error, or the time is up.
-func (w *wizard) follow(offset int64, withServer bool) {
-	w.printf("\nPremier passage de l'agent (une à quelques minutes) :\n")
-	deadline := w.ops.now().Add(firstRoundTimeout)
-	printers := -1
+// follow shows the lines of the log from offset, until the readings are sent (or read, without a
+// platform), the agent stops on an error, the time is up, or Enter is pressed. After an install,
+// the first round includes the discovery of the printers; after an update or a change, the agent
+// reads the printers it knows at once, and the wait is shorter.
+func (w *wizard) follow(offset int64, withServer, first bool) {
+	timeout := restartTimeout
+	if first {
+		timeout = firstRoundTimeout
+		w.printf("\nPremier passage de l'agent, une à quelques minutes (Entrée pour fermer sans attendre) :\n")
+	} else {
+		w.printf("\nRedémarrage de l'agent (Entrée pour ne pas attendre) :\n")
+	}
+	deadline := w.ops.now().Add(timeout)
 	for w.ops.now().Before(deadline) {
 		lines, next, err := w.ops.readLog(offset)
 		if err == nil {
@@ -79,10 +89,11 @@ func (w *wizard) follow(offset int64, withServer bool) {
 		}
 		for _, l := range lines {
 			l = stripTime(l)
-			if l == "" {
+			if l == "" || l == "printagent arrêté." {
 				continue
 			}
 			w.printf("  %s\n", l)
+			var printers int
 			switch {
 			case strings.HasPrefix(l, "Arrêt sur erreur"):
 				w.printf("\nL'agent s'est arrêté sur cette erreur. Relancez ce programme pour corriger le réglage en cause.\n")
@@ -95,8 +106,12 @@ func (w *wizard) follow(offset int64, withServer bool) {
 					return
 				}
 			case strings.HasPrefix(l, "Envoyé à la plateforme"):
-				w.printf("\nTout fonctionne : les relevés sont arrivés sur la plateforme. L'agent relève les imprimantes\n" +
-					"toutes les heures, en arrière-plan, même après un redémarrage de la machine.\n")
+				if first {
+					w.printf("\nTout fonctionne : les relevés sont arrivés sur la plateforme. L'agent relève les imprimantes\n" +
+						"toutes les heures, en arrière-plan, même après un redémarrage de la machine.\n")
+				} else {
+					w.printf("\nTout fonctionne : l'agent a redémarré et ses relevés sont arrivés sur la plateforme.\n")
+				}
 				return
 			case strings.HasPrefix(l, "Envoi : "):
 				w.printf("\nLes relevés sont faits mais pas encore envoyés : ils attendent sur la machine et partiront dès\n" +
@@ -107,9 +122,12 @@ func (w *wizard) follow(offset int64, withServer bool) {
 				return
 			}
 		}
-		w.ops.sleep(time.Second)
+		if w.ops.wait(time.Second) {
+			w.printf("Suivi arrêté : l'agent continue en arrière-plan.\n")
+			return
+		}
 	}
-	w.printf("\nLe premier passage n'est pas encore fini (grand réseau ou imprimantes lentes) : il continue en\n" +
+	w.printf("\nLe passage n'est pas encore fini (grand réseau ou imprimantes lentes) : il continue en\n" +
 		"arrière-plan. Les relevés apparaîtront sur la plateforme d'ici quelques minutes.\n")
 }
 

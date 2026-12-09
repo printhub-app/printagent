@@ -29,6 +29,10 @@ type Settings struct {
 	ArchiveDays int
 	// Queue keeps what the platform has not received. Nil without a platform.
 	Queue *store.Queue
+	// StateFile keeps the printers found between two runs; StateKey names the settings they were
+	// found with. Empty: every run starts with a discovery.
+	StateFile string
+	StateKey  string
 }
 
 // Funcs are how the agent reaches the outside world; tests replace them. Now and Sleep default to
@@ -66,9 +70,10 @@ func (p found) label() string {
 var keepSilent = 7 * 24 * time.Hour
 
 type runner struct {
-	s     Settings
-	f     Funcs
-	found []found
+	s            Settings
+	f            Funcs
+	found        []found
+	discoveredAt time.Time
 }
 
 // Run looks for printers at once and every DiscoverInterval, and reads them at once and every
@@ -83,6 +88,14 @@ func Run(ctx context.Context, s Settings, f Funcs) error {
 	}
 	r := &runner{s: s, f: f}
 	nextDiscover, nextRead := f.Now(), f.Now()
+	if at, ok := r.loadState(f.Now()); ok {
+		// Read the known printers at once; search again when the discovery is due.
+		if due := at.Add(s.DiscoverInterval); due.After(nextDiscover) {
+			nextDiscover = due
+		}
+		f.Logf("%d imprimante(s) connue(s) depuis la recherche du %s, prochaine recherche le %s.",
+			len(r.found), at.Format("02/01/2006 à 15:04"), nextDiscover.Format("02/01/2006 à 15:04"))
+	}
 	for {
 		now := f.Now()
 		if !now.Before(nextDiscover) {
@@ -186,7 +199,8 @@ func (r *runner) discover(ctx context.Context, now time.Time) bool {
 		kept++
 	}
 	slices.SortFunc(list, func(a, b found) int { return a.addr.Compare(b.addr) })
-	r.found = list
+	r.found, r.discoveredAt = list, now
+	r.saveState()
 	if kept > 0 {
 		r.f.Logf("Recherche terminée : %d imprimante(s), et %d déjà connue(s) sans réponse, gardée(s) dans les relevés.", n, kept)
 	} else {
@@ -230,6 +244,7 @@ func (r *runner) read(ctx context.Context, at time.Time) error {
 		readings = append(readings, reading)
 	}
 	r.f.Logf("Relevé de %d imprimante(s).", len(readings))
+	r.saveState()
 
 	if r.s.ArchiveDir != "" {
 		if len(readings) > 0 {

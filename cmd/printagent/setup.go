@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -61,11 +60,10 @@ func runSetup(args []string) error {
 		pauseOnExit = false
 		return nil
 	}
-	in := bufio.NewReader(os.Stdin)
-	w := &wizard{in: in, out: os.Stdout, cfgPath: *cfgPath, dataDir: *dataDir, ops: realOps(*cfgPath, *dataDir)}
+	w := &wizard{in: stdin, out: os.Stdout, cfgPath: *cfgPath, dataDir: *dataDir, ops: realOps(*cfgPath, *dataDir)}
 	w.readSecret = func() (string, error) {
 		fd := int(os.Stdin.Fd())
-		if !term.IsTerminal(fd) {
+		if !term.IsTerminal(fd) || stdin.pending {
 			return w.line()
 		}
 		b, err := term.ReadPassword(fd)
@@ -95,7 +93,8 @@ type setupOps struct {
 	logSize func() int64
 	readLog func(offset int64) ([]string, int64, error)
 	now     func() time.Time
-	sleep   func(time.Duration)
+	// wait waits d, and tells whether Enter was pressed meanwhile.
+	wait func(d time.Duration) bool
 }
 
 func realOps(cfgPath, dataDir string) setupOps {
@@ -105,7 +104,7 @@ func realOps(cfgPath, dataDir string) setupOps {
 		logSize:   func() int64 { return logSize(logPath) },
 		readLog:   func(offset int64) ([]string, int64, error) { return readLogFrom(logPath, offset) },
 		now:       time.Now,
-		sleep:     time.Sleep,
+		wait:      stdin.Enter,
 		installed: service.Installed,
 		status:    service.Status,
 		load:      func() (config.Config, error) { return loadConfig(cfgPath) },
@@ -171,7 +170,7 @@ type platform struct {
 }
 
 type wizard struct {
-	in               *bufio.Reader
+	in               *lineReader
 	out              io.Writer
 	readSecret       func() (string, error)
 	ops              setupOps
@@ -182,7 +181,7 @@ func (w *wizard) printf(format string, args ...any) { fmt.Fprintf(w.out, format,
 
 // line reads one line of input, without its end.
 func (w *wizard) line() (string, error) {
-	s, err := w.in.ReadString('\n')
+	s, err := w.in.Line()
 	if err != nil && (s == "" || !errors.Is(err, io.EOF)) {
 		if errors.Is(err, io.EOF) {
 			return "", errAborted
@@ -278,7 +277,7 @@ func (w *wizard) install() error {
 		return err
 	}
 	w.printf("\n%s", sum)
-	w.follow(offset, cfg.Server != "")
+	w.follow(offset, cfg.Server != "", true)
 	w.printf("Pour changer un réglage plus tard, relancez ce programme.\n")
 	return nil
 }
@@ -670,7 +669,7 @@ func (w *wizard) save(cfg config.Config, changes map[string]string) error {
 	}
 	if restarted {
 		w.printf("Configuration enregistrée, service redémarré.\n")
-		w.follow(offset, cfg.Server != "")
+		w.follow(offset, cfg.Server != "", false)
 	} else {
 		w.printf("Configuration enregistrée.\n")
 	}
@@ -684,7 +683,7 @@ func (w *wizard) update(cfg config.Config) error {
 		return err
 	}
 	w.printf("Service mis à jour et redémarré.\n")
-	w.follow(offset, cfg.Server != "")
+	w.follow(offset, cfg.Server != "", false)
 	return nil
 }
 
