@@ -3,6 +3,12 @@
 A small, read-only SNMP agent that finds network printers, reads their counters, supply levels and
 status, and sends them to a print fleet monitoring platform.
 
+## Download
+
+Static binaries for Windows, macOS and Linux (including the Raspberry Pi), with their SHA-256 in
+`SHA256SUMS`, are on the [releases page](https://github.com/printhub-app/printagent/releases/latest).
+Installing on Windows, step by step and in French: [docs/installation-windows.md](docs/installation-windows.md).
+
 ## What it can and cannot do
 
 - It only sends SNMP GET, GETNEXT and GETBULK requests. There is no write (SET) operation in the code.
