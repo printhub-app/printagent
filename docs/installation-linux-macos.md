@@ -47,7 +47,7 @@ L'assistant pose quatre questions :
 3. **Plages d'adresses** où chercher les imprimantes, séparées par des virgules ou des espaces (`192.168.10.0/24, 192.168.11.0/24`). Entrée seule : le réseau local de la machine, que l'assistant affiche.
 4. **Communauté SNMP** : Entrée pour garder `public`.
 
-Un récapitulatif s'affiche ; Entrée lance l'installation. L'assistant suit ensuite le premier passage de l'agent (imprimantes trouvées, relevés envoyés) et se termine par « Tout fonctionne » ou par ce qu'il faut corriger. Le programme est copié dans `/usr/local/bin/printagent`. La configuration et le jeton vont dans `/etc/printagent` sous Linux, dans `/Library/Application Support/printagent` sous macOS, lisibles par root seul.
+Un récapitulatif s'affiche ; Entrée lance l'installation. L'assistant suit ensuite le premier passage de l'agent, avec une barre de progression (adresses interrogées, imprimantes trouvées, relevés envoyés), et se termine par « Tout fonctionne » ou par ce qu'il faut corriger. Ctrl+C ou Entrée arrêtent le suivi sans arrêter l'agent. Le programme est copié dans `/usr/local/bin/printagent`. La configuration et le jeton vont dans `/etc/printagent` sous Linux, dans `/Library/Application Support/printagent` sous macOS, lisibles par root seul.
 
 ## 3. Vérifier
 
@@ -65,7 +65,7 @@ Relancez l'assistant, avec le programme installé ou une nouvelle version :
 sudo printagent setup
 ```
 
-Le service étant déjà installé, il affiche son état, la version installée et les réglages, puis propose de changer l'adresse de la plateforme (Entrée à la question du jeton garde le jeton actuel), le jeton, les plages ou la communauté, de mettre à jour le service avec ce programme s'il s'agit d'une autre version, ou de le désinstaller. Chaque changement est enregistré et le service redémarre ; rien n'est réinstallé.
+Le service étant déjà installé, il affiche son état, la version installée et les réglages, puis propose de changer l'adresse de la plateforme (Entrée à la question du jeton garde le jeton actuel), le jeton, les plages ou la communauté, de mettre à jour le service avec ce programme s'il s'agit d'une autre version, ou de le désinstaller. Chaque changement est enregistré et le service redémarre ; rien n'est réinstallé. L'agent relit aussitôt les imprimantes qu'il connaît, sans refaire toute la recherche.
 
 Sans questions, pour un script :
 
