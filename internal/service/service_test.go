@@ -30,6 +30,10 @@ func TestUnitFile(t *testing.T) {
 	if !strings.Contains(q, `ExecStart="/opt/agent impression/printagent" -data "/srv/a\"b"`) || !strings.Contains(q, `ReadWritePaths="/srv/agent impression"`) {
 		t.Errorf("paths with spaces or quotes should be quoted:\n%s", q)
 	}
+	e := UnitFile(Spec{Exe: "/usr/local/bin/printagent", Args: []string{"-data", "/srv/100%$HOME"}, DataDir: "/srv/100%$HOME"})
+	if !strings.Contains(e, "-data /srv/100%%$$HOME\n") || !strings.Contains(e, "ReadWritePaths=/srv/100%%$HOME\n") {
+		t.Errorf("%% and $ should be escaped for systemd:\n%s", e)
+	}
 }
 
 func TestPlist(t *testing.T) {

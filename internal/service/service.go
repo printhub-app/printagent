@@ -47,9 +47,11 @@ type Spec struct {
 // UnitFile is the systemd unit of the agent: started once the network is up, restarted a minute
 // after a crash but not after ExitFatal, and allowed to write in its data directory only.
 func UnitFile(spec Spec) string {
-	cmd := []string{quote(spec.Exe)}
+	// systemd expands %x specifiers everywhere, and $VAR in ExecStart: both are doubled to stay as
+	// written.
+	cmd := []string{execArg(spec.Exe)}
 	for _, a := range spec.Args {
-		cmd = append(cmd, quote(a))
+		cmd = append(cmd, execArg(a))
 	}
 	return fmt.Sprintf(`[Unit]
 Description=%s
@@ -69,8 +71,14 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, Description, strings.Join(cmd, " "), ExitFatal, quote(spec.DataDir))
+`, Description, strings.Join(cmd, " "), ExitFatal, quote(noSpecifiers(spec.DataDir)))
 }
+
+func execArg(s string) string {
+	return quote(strings.ReplaceAll(noSpecifiers(s), "$", "$$"))
+}
+
+func noSpecifiers(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
 func quote(s string) string {
 	if strings.ContainsAny(s, " \t\"'\\") {
