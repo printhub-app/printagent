@@ -208,11 +208,21 @@ func (c snmpConn) prober(timeout time.Duration) discovery.Prober {
 }
 
 // read reads one printer. A printer that cannot be reached still gives a reading, which says why.
-func (c snmpConn) read(ctx context.Context, addr string) printer.Reading {
+// A device whose answers crash the SNMP decoder gives such a reading too, instead of bringing the
+// agent down at every round, as discovery already does with its probes.
+func (c snmpConn) read(ctx context.Context, addr string) (r printer.Reading) {
+	failed := func(why string) printer.Reading {
+		return printer.Reading{Address: addr, CollectedAt: time.Now().UTC(), Counters: []printer.Counter{},
+			Supplies: []printer.Supply{}, Warnings: []string{why}}
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			r = failed(fmt.Sprintf("SNMP answer that could not be decoded: %v", p))
+		}
+	}()
 	cl, err := snmp.Dial(ctx, c.config(addr, time.Duration(c.settings.Timeout), c.settings.Retries))
 	if err != nil {
-		return printer.Reading{Address: addr, CollectedAt: time.Now().UTC(), Counters: []printer.Counter{},
-			Supplies: []printer.Supply{}, Warnings: []string{err.Error()}}
+		return failed(err.Error())
 	}
 	defer cl.Close()
 	return printer.Read(cl, addr, time.Now())
