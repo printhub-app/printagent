@@ -136,6 +136,14 @@ func serviceInstall(args []string) error {
 	if err := checkV3Passwords(cfg.SNMP, sec); err != nil {
 		return err
 	}
+	// Before anything is written: the config file and the secrets of a running service would be
+	// replaced otherwise, and taken at its next start.
+	switch installed, err := service.Installed(); {
+	case err != nil:
+		return err
+	case installed:
+		return service.ErrInstalled
+	}
 
 	confDir := filepath.Dir(*cfgPath)
 	for _, dir := range []string{confDir, *dataDir} {

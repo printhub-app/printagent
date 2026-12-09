@@ -10,6 +10,8 @@ func Supported() error { return ErrUnsupported }
 
 func IsService() bool { return false }
 
+func Installed() (bool, error) { return false, nil }
+
 func Install(Spec) error { return ErrUnsupported }
 
 func Uninstall() error { return ErrUnsupported }

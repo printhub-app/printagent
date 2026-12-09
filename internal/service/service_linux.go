@@ -33,13 +33,19 @@ func needRoot() error {
 	return nil
 }
 
+// Installed tells whether the unit of the agent exists.
+func Installed() (bool, error) {
+	_, err := os.Stat(unitPath)
+	return err == nil, nil
+}
+
 // Install writes the unit of the agent, then enables and starts it.
 func Install(spec Spec) error {
 	if err := needRoot(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(unitPath); err == nil {
-		return errors.New("le service printagent est déjà installé : sudo printagent service uninstall, puis recommencer (les relevés sont gardés)")
+	if ok, _ := Installed(); ok {
+		return ErrInstalled
 	}
 	if err := os.WriteFile(unitPath, []byte(UnitFile(spec)), 0o644); err != nil {
 		return err

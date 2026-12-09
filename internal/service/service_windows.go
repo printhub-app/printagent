@@ -45,6 +45,24 @@ func open() (*mgr.Mgr, *mgr.Service, error) {
 	return m, s, nil
 }
 
+// Installed tells whether the service manager knows the service.
+func Installed() (bool, error) {
+	m, err := connect()
+	if err != nil {
+		return false, err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.Close()
+	return true, nil
+}
+
 // Install registers the service, run as LocalSystem, started automatically once the other services
 // are up, and restarted after a crash. Then it starts it.
 func Install(spec Spec) error {
@@ -55,7 +73,7 @@ func Install(spec Spec) error {
 	defer m.Disconnect()
 	if s, err := m.OpenService(Name); err == nil {
 		s.Close()
-		return errors.New("le service printagent est déjà installé : printagent service uninstall, puis recommencer (les relevés sont gardés)")
+		return ErrInstalled
 	}
 	s, err := m.CreateService(Name, spec.Exe, mgr.Config{
 		DisplayName:      DisplayName,

@@ -40,14 +40,20 @@ func loaded() bool {
 	return exec.Command("launchctl", "print", target).Run() == nil
 }
 
+// Installed tells whether the job of the agent is in /Library/LaunchDaemons or known to launchd.
+func Installed() (bool, error) {
+	_, err := os.Stat(plistPath)
+	return err == nil || loaded(), nil
+}
+
 // Install writes the job of the agent in /Library/LaunchDaemons, where launchd finds it at each
 // boot, then loads it, which starts it.
 func Install(spec Spec) error {
 	if err := needRoot(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(plistPath); err == nil || loaded() {
-		return errors.New("le service printagent est déjà installé : sudo printagent service uninstall, puis recommencer (les relevés sont gardés)")
+	if ok, _ := Installed(); ok {
+		return ErrInstalled
 	}
 	if err := os.WriteFile(plistPath, []byte(Plist(spec)), 0o644); err != nil {
 		return err

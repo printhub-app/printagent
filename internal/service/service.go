@@ -32,6 +32,10 @@ const ResetPeriod = 24 * time.Hour
 
 var ErrUnsupported = errors.New("service : Windows, macOS ou Linux (systemd) seulement ; sur ce système, lancer printagent service run")
 
+// ErrInstalled is returned by Install, and checked by install before it writes anything, when the
+// service already exists.
+var ErrInstalled = errors.New("le service printagent est déjà installé : printagent service uninstall, puis recommencer (les relevés sont gardés)")
+
 // Spec is how the service runs the agent.
 type Spec struct {
 	Exe  string
