@@ -143,6 +143,20 @@ func Send(ctx context.Context, cfg Config, readings []printer.Reading) (Result, 
 	return res, nil
 }
 
+// Check posts an empty batch, once, to see that the platform answers at this address and takes the
+// token. The platform checks the token before it reads the body; an empty batch only records the
+// contact of the agent.
+func Check(ctx context.Context, cfg Config) error {
+	cfg.Retries = 0
+	cfg = withDefaults(cfg)
+	body, _, err := encode(cfg.Version, []printer.Reading{})
+	if err != nil {
+		return err
+	}
+	_, err = postWithRetries(ctx, cfg, body)
+	return err
+}
+
 // noRedirect keeps the token where it was meant to go: a redirect could take it to plain HTTP, and
 // a POST that follows one turns into a GET without its body anyway. The redirect is reported
 // instead, with the address to give.
@@ -200,10 +214,10 @@ func encode(version string, batch []printer.Reading) ([]byte, int, error) {
 }
 
 type reply struct {
-	Accepted int `json:"accepted"`
-	Rejected int `json:"rejected"`
-	Ignored int         `json:"ignored"`
-	Errors  []ItemError `json:"errors"`
+	Accepted int         `json:"accepted"`
+	Rejected int         `json:"rejected"`
+	Ignored  int         `json:"ignored"`
+	Errors   []ItemError `json:"errors"`
 }
 
 type retryable struct {

@@ -11,7 +11,7 @@ printagent relève les compteurs et les niveaux de consommables des imprimantes 
 ## Prérequis
 
 - Une machine Windows allumée en permanence, sur le réseau des imprimantes.
-- Un PowerShell **administrateur**.
+- Un compte **administrateur** de la machine (Windows le demande au lancement).
 - Le **jeton de l'agent** (`pha_…`), transmis à part.
 - Réseau, en sortie uniquement :
 
@@ -24,7 +24,9 @@ Aucun port à ouvrir en entrée.
 
 ## 1. Préparer
 
-Le programme n'est pas encore signé : le navigateur peut signaler un fichier « rarement téléchargé » (choisir *Conserver*), et Windows un « éditeur inconnu ».
+Le programme n'est pas encore signé : le navigateur peut signaler un fichier « rarement téléchargé » (choisir *Conserver*), et Windows un « éditeur inconnu » ou SmartScreen « Windows a protégé votre ordinateur » (cliquer sur *Informations complémentaires*, puis *Exécuter quand même*).
+
+Facultatif, pour vérifier le fichier et la connexion avant d'installer, dans un PowerShell :
 
 ```powershell
 cd C:\Temp                                   # dossier où l'exe a été copié
@@ -35,11 +37,43 @@ Test-NetConnection plateforme.exemple.fr -Port 443
 
 `Test-NetConnection` doit répondre `TcpTestSucceeded : True`. Sinon, la plateforme n'est pas joignable depuis cette machine (pare-feu, proxy ou DNS interne) : régler ce point avant d'installer.
 
-## 2. Déjà installé ?
+## 2. Installer par double-clic
 
-Si printagent est déjà installé sur la machine, ne réinstallez pas : passez à [Mettre à jour](#mettre-à-jour).
+Double-cliquez sur `printagent-windows-amd64.exe`. Windows demande l'autorisation d'apporter des modifications : répondez *Oui*. Une fenêtre s'ouvre et pose quatre questions :
 
-## 3. Installer
+1. **Adresse de la plateforme**, par exemple `https://plateforme.exemple.fr` (le `https://` peut être omis).
+2. **Jeton de l'agent** : collez-le (clic droit ou Ctrl+V) puis Entrée. Rien ne s'affiche pendant la saisie ; le programme indique ensuite le nombre de caractères reçus. Il essaie aussitôt la connexion : si le jeton est refusé, il le redemande ; si la plateforme ne répond pas, il propose de réessayer, de corriger l'adresse ou le jeton, de passer par un proxy, ou de continuer quand même.
+3. **Plages d'adresses** où chercher les imprimantes, séparées par des virgules ou des espaces (`192.168.10.0/24, 192.168.11.0/24`). Entrée seule : le réseau local de la machine, que la fenêtre affiche.
+4. **Communauté SNMP** : Entrée pour garder `public`.
+
+Un récapitulatif s'affiche ; Entrée lance l'installation. La fenêtre indique le résultat et attend Entrée avant de se fermer.
+
+## 3. Vérifier
+
+L'agent apparaît dans la plateforme, page **Agents**, dès l'essai de connexion. Pour voir son état et son journal, dans un PowerShell administrateur :
+
+```powershell
+& "C:\Program Files\printagent\printagent.exe" service status
+Get-Content -Encoding UTF8 C:\ProgramData\printagent\printagent.log -Tail 20
+```
+
+Le journal indique le nombre d'adresses interrogées, les imprimantes trouvées, puis les envois. Le premier relevé part une à deux minutes après le démarrage.
+
+## 4. Changer un réglage, mettre à jour
+
+Double-cliquez à nouveau sur l'exe (le même, ou une nouvelle version). Le service étant déjà installé, la fenêtre affiche son état, la version installée et les réglages, puis propose :
+
+- changer l'adresse de la plateforme (le jeton actuel est gardé si vous appuyez sur Entrée à sa question) ;
+- changer le jeton ;
+- changer les plages d'adresses ou la communauté SNMP ;
+- mettre à jour le service avec ce programme, s'il s'agit d'une autre version ;
+- désinstaller le service.
+
+Chaque changement est enregistré et le service redémarre aussitôt. Rien n'est réinstallé : les relevés gardés et ceux en attente d'envoi restent.
+
+## Installer en ligne de commande
+
+Pour un déploiement scripté, dans un PowerShell **administrateur**. Si printagent est déjà installé, ne réinstallez pas : voir [Changer un réglage en ligne de commande](#changer-un-réglage-en-ligne-de-commande) et [Mettre à jour](#mettre-à-jour).
 
 Le jeton se colle dans l'invite, jamais sur la ligne de commande :
 
@@ -75,23 +109,22 @@ L'installation :
 
 Par défaut : un relevé par heure, une recherche de nouvelles imprimantes toutes les 4 heures, relevés conservés 30 jours sur la machine.
 
-## 4. Vérifier
+## Changer un réglage en ligne de commande
+
+`service configure` ne change que les options données, puis redémarre le service. Quand l'adresse de la plateforme ou le jeton changent, la connexion est essayée avant d'enregistrer.
 
 ```powershell
-& "C:\Program Files\printagent\printagent.exe" service status
-Get-Content -Encoding UTF8 C:\ProgramData\printagent\printagent.log -Tail 20
+$p = "C:\Program Files\printagent\printagent.exe"
+& $p service configure -server https://plateforme.exemple.fr       # adresse de la plateforme
+$env:PRINTAGENT_TOKEN = Read-Host "Jeton de l'agent"; & $p service configure; Remove-Item Env:PRINTAGENT_TOKEN   # jeton
+& $p service configure 192.168.10.0/24 192.168.11.0/24             # plages (remplacent les anciennes)
+& $p service configure -local                                       # revenir au réseau local de la machine
+& $p service configure -community interne                           # communauté SNMP
 ```
 
-Le journal indique le nombre d'adresses interrogées, les imprimantes trouvées, puis les envois. Le premier relevé part une à deux minutes après le démarrage ; l'agent apparaît alors dans la plateforme, page **Agents**.
-
-## Dépannage
-
-- **« arrêté après une erreur »** : la raison est à la fin du journal (jeton refusé, configuration invalide). Le service ne redémarre pas seul dans ce cas. Corriger, puis désinstaller et réinstaller.
-- **Aucune imprimante trouvée** : le journal liste les réseaux interrogés. Réinstaller en donnant les bonnes plages.
-- **Coupure réseau** : les relevés non envoyés attendent sur la machine et partent au passage suivant.
-- **Antivirus** : au besoin, autoriser `C:\Program Files\printagent\printagent.exe`.
-
 ## Mettre à jour
+
+Le plus simple : double-cliquez sur le nouvel exe et choisissez *Mettre à jour le service*. En ligne de commande :
 
 Téléchargez le nouvel exe depuis la [dernière version](https://github.com/printhub-app/printagent/releases/latest) et préparez-le comme à l'étape 1 (`Unblock-File`, `Get-FileHash`). Puis, dans un PowerShell administrateur :
 
@@ -110,3 +143,10 @@ Téléchargez le nouvel exe depuis la [dernière version](https://github.com/pri
 ```
 
 Les fichiers de `C:\ProgramData\printagent` restent ; les supprimer à la main si besoin.
+
+## Dépannage
+
+- **« arrêté après une erreur »** : la raison est à la fin du journal (jeton refusé, configuration invalide). Le service ne redémarre pas seul dans ce cas. Corriger le réglage (double-clic sur l'exe, ou `service configure`) : le service redémarre.
+- **Aucune imprimante trouvée** : le journal liste les réseaux interrogés. Donner les bonnes plages (double-clic sur l'exe, ou `service configure`).
+- **Coupure réseau** : les relevés non envoyés attendent sur la machine et partent au passage suivant.
+- **Antivirus** : au besoin, autoriser `C:\Program Files\printagent\printagent.exe`.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,8 @@ Commandes :
   printagent read -replay <fichier> [adresse]            relire un relevé enregistré avec snmpwalk
   printagent scan [options] [plage|adresse|nom]...       trouver puis relever les imprimantes (JSON)
   printagent run [options] [plage|adresse|nom]...        relever en continu, envoyer et garder les relevés
-  printagent service install|uninstall|start|stop|status|run
+  printagent setup                                       installation guidée (double-clic sur printagent.exe)
+  printagent service install|configure|update|uninstall|start|stop|status|run
                                                          l'agent en service Windows, macOS ou Linux (printagent service -h)
   printagent version
 
@@ -66,15 +68,27 @@ const (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+	args := os.Args[1:]
+	if len(args) == 0 {
+		// A double click in the explorer gives no argument: the guided install then, rather than this
+		// help in a window that closes at once.
+		if !ownConsole() {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		args = []string{"setup"}
+	}
+	if args[0] == "setup" {
+		// No signal handler here: Ctrl+C leaves the wizard at once, nothing being written before the
+		// last answer.
+		pauseOnExit = ownConsole()
+		exit(runSetup(args[1:]))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var err error
-	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
+	switch cmd, args := args[0], args[1:]; cmd {
 	case "discover":
 		err = runDiscover(ctx, args)
 	case "read":
@@ -93,13 +107,28 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	stop()
+	exit(err)
+}
+
+// pauseOnExit keeps the window of a double click open until a key is pressed, so that the result
+// can be read.
+var pauseOnExit bool
+
+func exit(err error) {
+	code := 0
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "erreur :", err)
+		code = 1
 		if errors.As(err, new(fatalError)) {
-			os.Exit(service.ExitFatal)
+			code = service.ExitFatal
 		}
-		os.Exit(1)
 	}
+	if pauseOnExit {
+		fmt.Print("\nAppuyez sur Entrée pour fermer cette fenêtre.")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	os.Exit(code)
 }
 
 type snmpFlags struct {

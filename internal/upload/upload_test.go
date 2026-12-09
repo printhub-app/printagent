@@ -265,3 +265,31 @@ func TestRefusedBatchIsPermanent(t *testing.T) {
 		t.Errorf("a 500 is not permanent: %v", err)
 	}
 }
+
+func TestCheck(t *testing.T) {
+	f := &fakePlatform{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	endpoint, _ := Endpoint(srv.URL, false)
+	cfg := Config{Endpoint: endpoint, Token: "jeton-de-test", Version: "test"}
+	if err := Check(context.Background(), cfg); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(f.bodies) != 1 || f.bodies[0].Readings == nil || len(f.bodies[0].Readings) != 0 {
+		t.Errorf("Check should post one empty batch, got %+v", f.bodies)
+	}
+	if got := f.headers[0].Get("Authorization"); got != "Bearer jeton-de-test" {
+		t.Errorf("Authorization = %q", got)
+	}
+
+	f.statuses = []int{http.StatusUnauthorized}
+	if err := Check(context.Background(), cfg); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("a refused token should give ErrUnauthorized, got %v", err)
+	}
+	// No retry: the wizard asks the person what to do instead.
+	f.statuses = []int{http.StatusServiceUnavailable, http.StatusOK}
+	cfg.Retries = 3
+	if err := Check(context.Background(), cfg); err == nil {
+		t.Error("Check should report the first failure without retrying")
+	}
+}

@@ -29,9 +29,10 @@ Installing on Windows, step by step and in French: [docs/installation-windows.md
 - Its only other traffic is the upload of readings to the platform, when a server is given: an
   HTTPS POST carrying the token of the agent, directly or through a proxy (see below). Host names
   given as targets are resolved through the DNS of the machine.
-- One static binary per platform, no runtime to install. Two external dependencies:
-  [gosnmp](https://github.com/gosnmp/gosnmp), and [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys),
-  maintained by the Go team, for the Windows service.
+- One static binary per platform, no runtime to install. Three external dependencies:
+  [gosnmp](https://github.com/gosnmp/gosnmp), and [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys)
+  and [golang.org/x/term](https://pkg.go.dev/golang.org/x/term), maintained by the Go team, for the
+  Windows service and the hidden input of the token in the guided install.
 
 ## Usage
 
@@ -45,6 +46,7 @@ printagent read -replay walk.snmpwalk 192.168.1.50 # read from a recorded walk i
 printagent scan -server https://printhub.example.com 192.168.1.0/24   # read, then send
 printagent run -server https://printhub.example.com 192.168.1.0/24    # read and send every 15 min
 printagent run -archive-days 7 192.168.1.0/24                          # read every 15 min, keep the files
+printagent setup                                                       # guided install (see below)
 printagent service install                                             # run as a service (see below)
 ```
 
@@ -105,6 +107,26 @@ cut short) carries a warning saying it is incomplete.
   3, which neither Windows nor systemd restarts; under launchd, which would, it exits 0 instead,
   after writing the reason in the log. An invalid config file does the same.
 
+## Guided install
+
+`printagent setup` asks a few questions in the console, then installs the service: the address of
+the platform (`https://` is added when left out, the address of the examples is refused), the token
+(hidden while typed or pasted), the ranges to read (Enter alone: the local networks of the machine,
+which it lists) and the SNMP community. It tries the platform with the token before going on: a
+refused token is asked again, and an unreachable platform offers to try again, change the address
+or the token, go through a proxy, or go on anyway. A summary comes last, before anything is written.
+
+On Windows, a double click on `printagent.exe` starts it: without arguments, in a console window of
+its own, the program runs `setup` instead of printing its help. It asks for administrator rights
+through the UAC prompt, goes on in the elevated window, and waits for Enter before that window
+closes. From a terminal, `printagent` without arguments still prints its help. On macOS and Linux:
+`sudo printagent setup`.
+
+When the service is already installed, `setup` shows its state, its version and its settings, and
+offers to change the address of the platform, the token, the ranges or the community (the service
+restarts to take them), to update the service with the running program, or to uninstall it.
+SNMPv3, the intervals and the other settings stay with `service install` and `service configure`.
+
 ## Running as a service
 
 `printagent service install` takes the options of `run` with service defaults (`-read-interval 1h`,
@@ -116,6 +138,7 @@ service and starts it. Then:
 printagent service status      # state, settings, archived rounds, queue, last line of the log
 printagent service stop
 printagent service start
+printagent service configure   # change some settings, then restart (see below)
 printagent service update      # run with the new program: replaces the installed one, keeps the rest
 printagent service uninstall   # stops and removes the service; its files stay
 printagent service run         # what the service starts; also runs in a terminal to try a config
@@ -124,7 +147,23 @@ printagent service run         # what the service starts; also runs in a termina
 The token comes from `PRINTAGENT_TOKEN` or `-token-file`, the SNMPv3 passwords from
 `PRINTAGENT_V3_AUTH_PASS` and `PRINTAGENT_V3_PRIV_PASS`, the proxy password from
 `PRINTAGENT_PROXY_PASS`: never from the command line. Without `-server`, readings are only archived.
-To change a setting, edit the config file and restart the service, or uninstall and install again.
+
+### Changing the settings
+
+`service configure` takes the options of `install` and changes only those given; the others keep
+their value. Targets given replace those of the config, `-local` goes back to the local networks of
+the machine, `-exclude ""` clears the exclusions. A token in `PRINTAGENT_TOKEN` or `-token-file`
+replaces the stored one, and so do the passwords when their variables are set. When the platform,
+the token or the proxy change, the platform is tried first and nothing is written if it fails
+(`-no-check` writes anyway). Then the config is saved and the service restarted.
+
+```
+PRINTAGENT_TOKEN=... printagent service configure -server https://printhub.example.com
+printagent service configure 192.168.10.0/24 192.168.11.0/24
+printagent service configure -local -community internal
+```
+
+Editing the config file, then `service stop` and `service start`, also works.
 
 ### Updating
 

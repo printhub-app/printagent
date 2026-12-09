@@ -23,6 +23,7 @@ const serviceUsage = `printagent service : l'agent en service Windows, macOS (la
 avec la machine et redémarre seul après un plantage.
 
   printagent service install [options] [plage|adresse|nom]...   écrire la configuration, installer et démarrer
+  printagent service configure [options] [plage|adresse|nom]... changer la configuration et redémarrer
   printagent service update [-config ...] [-data ...]           mettre à jour avec ce programme, réglages et relevés gardés
   printagent service uninstall                                   arrêter et retirer le service (les relevés restent)
   printagent service start | stop                                démarrer ou arrêter le service
@@ -34,6 +35,9 @@ install prend les options de run, avec d'autres valeurs par défaut : relevé to
 relevés gardés 30 jours sur la machine (-archive-days 30). Sans -server, les relevés restent sur la
 machine. Le jeton (PRINTAGENT_TOKEN ou -token-file) et les mots de passe (PRINTAGENT_V3_AUTH_PASS,
 PRINTAGENT_V3_PRIV_PASS, PRINTAGENT_PROXY_PASS) sont rangés à part, lisibles par le service seul.
+
+configure ne change que les options données (printagent service configure -h), par exemple
+l'adresse de la plateforme, le jeton (PRINTAGENT_TOKEN ou -token-file) ou les plages d'adresses.
 
 update se lance avec le nouveau programme : il arrête le service, le remplace par lui-même, remet
 le service aux réglages de cette version et le redémarre. La configuration, le jeton, les relevés
@@ -63,6 +67,8 @@ func runServiceCmd(ctx context.Context, args []string) error {
 		return serviceInstall(args)
 	case "update":
 		return serviceUpdate(args)
+	case "configure":
+		return serviceConfigure(args)
 	case "uninstall":
 		return serviceUninstall(args)
 	case "start":
@@ -143,53 +149,66 @@ func serviceInstall(args []string) error {
 	if err := checkV3Passwords(cfg.SNMP, sec); err != nil {
 		return err
 	}
+	exe, err := installService(cfg, sec, *cfgPath, *dataDir)
+	if err != nil {
+		return err
+	}
+	fmt.Print(installSummary(cfg, exe, *cfgPath, *dataDir))
+	fmt.Println("Vérifier dans quelques minutes : printagent service status")
+	return nil
+}
+
+// installService writes the config and the secrets, copies the program and installs the service,
+// for a config already checked.
+func installService(cfg config.Config, sec secrets, cfgPath, dataDir string) (exe string, err error) {
 	// Before anything is written: the config file and the secrets of a running service would be
 	// replaced otherwise, and taken at its next start.
 	switch installed, err := service.Installed(); {
 	case err != nil:
-		return err
+		return "", err
 	case installed:
-		return service.ErrInstalled
+		return "", service.ErrInstalled
 	}
 
-	confDir := filepath.Dir(*cfgPath)
-	for _, dir := range []string{confDir, *dataDir} {
+	confDir := filepath.Dir(cfgPath)
+	for _, dir := range []string{confDir, dataDir} {
 		if err := config.SecureDir(dir); err != nil {
-			return fmt.Errorf("%s : %w", dir, err)
+			return "", fmt.Errorf("%s : %w", dir, err)
 		}
 	}
-	if err := config.Save(*cfgPath, cfg); err != nil {
-		return err
+	if err := config.Save(cfgPath, cfg); err != nil {
+		return "", err
 	}
 	for name, value := range map[string]string{
 		config.TokenFile: sec.token, config.V3AuthFile: sec.v3Auth, config.V3PrivFile: sec.v3Priv, config.ProxyPassFile: sec.proxyPass,
 	} {
 		if err := config.WriteSecret(confDir, name, value); err != nil {
-			return err
+			return "", err
 		}
 	}
-	exe := config.DefaultPaths().Bin
+	exe = config.DefaultPaths().Bin
 	if err := service.CopyExecutable(exe); err != nil {
-		return fmt.Errorf("copie de printagent vers %s : %w", exe, err)
+		return "", fmt.Errorf("copie de printagent vers %s : %w", exe, err)
 	}
-	spec := service.Spec{Exe: exe, Args: []string{"service", "run", "-config", *cfgPath, "-data", *dataDir}, DataDir: *dataDir}
+	spec := service.Spec{Exe: exe, Args: []string{"service", "run", "-config", cfgPath, "-data", dataDir}, DataDir: dataDir}
 	if err := service.Install(spec); err != nil {
-		return err
+		return "", err
 	}
+	return exe, nil
+}
 
+func installSummary(cfg config.Config, exe, cfgPath, dataDir string) string {
 	platform := "aucune, les relevés restent sur la machine"
 	if cfg.Server != "" {
 		platform = cfg.Server
 	}
-	fmt.Printf(`Service printagent installé et démarré.
+	return fmt.Sprintf(`Service printagent installé et démarré.
   Programme :      %s
   Configuration :  %s
   Journal :        %s
   Relevés gardés : %s (%d jour(s))
   Plateforme :     %s
-Vérifier dans quelques minutes : printagent service status
-`, exe, *cfgPath, filepath.Join(*dataDir, "printagent.log"), filepath.Join(*dataDir, "readings"), cfg.ArchiveDays, platform)
-	return nil
+`, exe, cfgPath, filepath.Join(dataDir, "printagent.log"), filepath.Join(dataDir, "readings"), cfg.ArchiveDays, platform)
 }
 
 // checkV3Passwords refuses an SNMPv3 setting whose passwords are missing, which every printer
@@ -215,6 +234,14 @@ func serviceUpdate(args []string) error {
 	flags := flag.NewFlagSet("service update", flag.ExitOnError)
 	cfgPath, dataDir := pathFlags(flags)
 	parseArgs(flags, args)
+	if err := updateService(*cfgPath, *dataDir); err != nil {
+		return err
+	}
+	fmt.Printf("Service printagent mis à jour en version %s et redémarré.\nVérifier dans quelques minutes : printagent service status\n", version)
+	return nil
+}
+
+func updateService(cfgPath, dataDir string) error {
 	if err := service.Supported(); err != nil {
 		return err
 	}
@@ -225,12 +252,12 @@ func serviceUpdate(args []string) error {
 		return service.ErrNotInstalled
 	}
 	// This version must accept the config file, or the service would stop at its start.
-	if _, err := loadConfig(*cfgPath); err != nil {
+	if _, err := loadConfig(cfgPath); err != nil {
 		return err
 	}
 	// The rights of the folders change with the version: on Windows, the service now runs as
 	// LocalService, which must reach them.
-	for _, dir := range []string{filepath.Dir(*cfgPath), *dataDir} {
+	for _, dir := range []string{filepath.Dir(cfgPath), dataDir} {
 		if err := config.SecureDir(dir); err != nil {
 			return fmt.Errorf("%s : %w", dir, err)
 		}
@@ -240,7 +267,7 @@ func serviceUpdate(args []string) error {
 		return err
 	}
 	exe := config.DefaultPaths().Bin
-	spec := service.Spec{Exe: exe, Args: []string{"service", "run", "-config", *cfgPath, "-data", *dataDir}, DataDir: *dataDir}
+	spec := service.Spec{Exe: exe, Args: []string{"service", "run", "-config", cfgPath, "-data", dataDir}, DataDir: dataDir}
 	err := service.CopyExecutable(exe)
 	// On Windows, the process of the service may still hold its file a moment after it stopped.
 	for try := 1; err != nil && try < 5; try++ {
@@ -253,11 +280,7 @@ func serviceUpdate(args []string) error {
 		}
 		return fmt.Errorf("copie de printagent vers %s : %w (le service garde l'ancienne version)", exe, err)
 	}
-	if err := service.Upgrade(spec); err != nil {
-		return err
-	}
-	fmt.Printf("Service printagent mis à jour en version %s et redémarré.\nVérifier dans quelques minutes : printagent service status\n", version)
-	return nil
+	return service.Upgrade(spec)
 }
 
 func serviceUninstall(args []string) error {
