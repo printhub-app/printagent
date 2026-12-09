@@ -179,8 +179,11 @@ func (c *live) Walk(root string, fn func(PDU) error) error {
 	if err := check(root); err != nil {
 		return err
 	}
-	last := ""
+	last, n := "", 0
 	deliver := func(p PDU) error {
+		if n++; n > MaxWalk {
+			return fmt.Errorf("%w: %s", ErrWalkTooLong, root)
+		}
 		last = p.OID
 		return fn(p)
 	}
@@ -195,6 +198,12 @@ func (c *live) Walk(root string, fn func(PDU) error) error {
 	}
 	return c.walkNext(root, last, deliver)
 }
+
+// MaxWalk bounds the objects of one walk. The largest printer tables hold a few hundred; a device
+// that keeps answering with new objects, broken or hostile, would otherwise hold the agent forever.
+var MaxWalk = 10_000
+
+var ErrWalkTooLong = errors.New("walk stopped: too many objects")
 
 func (c *live) walkNext(root, from string, fn func(PDU) error) error {
 	prefix := normalize(root) + "."
