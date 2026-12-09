@@ -63,8 +63,14 @@ func Installed() (bool, error) {
 	return true, nil
 }
 
-// Install registers the service, run as LocalSystem, started automatically once the other services
-// are up, and restarted after a crash. Then it starts it.
+// account runs the service. LocalService has the rights of a plain user on the machine, where
+// LocalSystem has every right; the agent needs no more than to read its config, write in its data
+// folder and open network connections. Its own SID (SidType unrestricted) is what the folders of
+// the agent are opened to.
+const account = `NT AUTHORITY\LocalService`
+
+// Install registers the service, run as LocalService, started automatically once the other
+// services are up, and restarted after a crash. Then it starts it.
 func Install(spec Spec) error {
 	m, err := connect()
 	if err != nil {
@@ -80,6 +86,8 @@ func Install(spec Spec) error {
 		Description:      Description,
 		StartType:        mgr.StartAutomatic,
 		DelayedAutoStart: true,
+		ServiceStartName: account,
+		SidType:          windows.SERVICE_SID_TYPE_UNRESTRICTED,
 	}, spec.Args...)
 	if err != nil {
 		return fmt.Errorf("création du service : %w", err)
@@ -95,6 +103,40 @@ func Install(spec Spec) error {
 	}
 	if err := s.Start(); err != nil {
 		return fmt.Errorf("service installé, mais pas démarré : %w", err)
+	}
+	return nil
+}
+
+// Upgrade brings an installed service, stopped, to the settings of this version, then starts it:
+// run as LocalService with its own SID, which an install by printagent 0.3.2 or earlier ran as LocalSystem. The
+// command line stays: it already runs the program from where install copied it.
+func Upgrade(Spec) error {
+	m, s, err := open()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	defer s.Close()
+	name, err := windows.UTF16PtrFromString(account)
+	if err != nil {
+		return err
+	}
+	// An empty password, not NULL, is what a change to LocalService takes.
+	empty, _ := windows.UTF16PtrFromString("")
+	nc := uint32(windows.SERVICE_NO_CHANGE)
+	if err := windows.ChangeServiceConfig(s.Handle, nc, nc, nc, nil, nil, nil, nil, name, empty, nil); err != nil {
+		return fmt.Errorf("compte du service : %w", err)
+	}
+	cfg, err := s.Config()
+	if err != nil {
+		return err
+	}
+	cfg.ServiceStartName, cfg.SidType = "", windows.SERVICE_SID_TYPE_UNRESTRICTED
+	if err := s.UpdateConfig(cfg); err != nil {
+		return fmt.Errorf("configuration du service : %w", err)
+	}
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return fmt.Errorf("service mis à jour, mais pas démarré : %w", err)
 	}
 	return nil
 }

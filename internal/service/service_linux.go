@@ -56,6 +56,23 @@ func Install(spec Spec) error {
 	return systemctl("enable", "--now", Name)
 }
 
+// Upgrade rewrites the unit of an installed service, stopped, for this version, and starts it.
+func Upgrade(spec Spec) error {
+	if err := needRoot(); err != nil {
+		return err
+	}
+	if ok, _ := Installed(); !ok {
+		return ErrNotInstalled
+	}
+	if err := os.WriteFile(unitPath, []byte(UnitFile(spec)), 0o644); err != nil {
+		return err
+	}
+	if err := systemctl("daemon-reload"); err != nil {
+		return err
+	}
+	return systemctl("start", Name)
+}
+
 // Uninstall stops, disables and removes the unit. The files of the agent stay.
 func Uninstall() error {
 	if err := needRoot(); err != nil {

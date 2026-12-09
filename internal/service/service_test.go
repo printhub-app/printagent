@@ -117,3 +117,15 @@ func TestCopyExecutable(t *testing.T) {
 		t.Error("no temporary file should be left")
 	}
 }
+
+// Known service SIDs, as "sc showsid" prints them on any Windows machine.
+func TestSID(t *testing.T) {
+	for name, want := range map[string]string{
+		"TrustedInstaller": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+		"trustedinstaller": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+	} {
+		if got := SID(name); got != want {
+			t.Errorf("SID(%s) = %s, want %s", name, got, want)
+		}
+	}
+}

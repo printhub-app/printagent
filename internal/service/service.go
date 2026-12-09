@@ -4,6 +4,8 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const (
@@ -30,7 +33,27 @@ var RestartDelays = []time.Duration{time.Minute, time.Minute, 5 * time.Minute}
 
 const ResetPeriod = 24 * time.Hour
 
+// ErrNotInstalled is returned when a command needs the service and it does not exist.
+var ErrNotInstalled = errors.New("le service printagent n'est pas installé : printagent service install")
+
 var ErrUnsupported = errors.New("service : Windows, macOS ou Linux (systemd) seulement ; sur ce système, lancer printagent service run")
+
+// SID is the security identifier Windows gives to the service itself, NT SERVICE\printagent, when
+// its SID type is unrestricted: S-1-5-80 followed by the SHA-1 of its name in upper case, in UTF-16
+// little endian, read as five 32-bit numbers. The folders of the agent are opened to this SID
+// alone, so that no other service running as LocalService can read the token.
+func SID(name string) string {
+	h := sha1.New()
+	for _, u := range utf16.Encode([]rune(strings.ToUpper(name))) {
+		binary.Write(h, binary.LittleEndian, u)
+	}
+	sum := h.Sum(nil)
+	sid := "S-1-5-80"
+	for i := 0; i < len(sum); i += 4 {
+		sid += fmt.Sprintf("-%d", binary.LittleEndian.Uint32(sum[i:]))
+	}
+	return sid
+}
 
 // ErrInstalled is returned by Install, and checked by install before it writes anything, when the
 // service already exists.

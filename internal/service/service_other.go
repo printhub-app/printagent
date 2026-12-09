@@ -14,6 +14,8 @@ func Installed() (bool, error) { return false, nil }
 
 func Install(Spec) error { return ErrUnsupported }
 
+func Upgrade(Spec) error { return ErrUnsupported }
+
 func Uninstall() error { return ErrUnsupported }
 
 func Start() error { return ErrUnsupported }

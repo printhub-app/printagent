@@ -65,6 +65,26 @@ func Install(spec Spec) error {
 	return nil
 }
 
+// Upgrade rewrites the job of an installed service, stopped, for this version, and loads it, which
+// starts it.
+func Upgrade(spec Spec) error {
+	if err := needRoot(); err != nil {
+		return err
+	}
+	if ok, _ := Installed(); !ok {
+		return ErrNotInstalled
+	}
+	if loaded() {
+		if err := launchctl("bootout", target); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(plistPath, []byte(Plist(spec)), 0o644); err != nil {
+		return err
+	}
+	return launchctl("bootstrap", "system", plistPath)
+}
+
 // Uninstall unloads the job, which stops the agent, and removes it. The files of the agent stay.
 func Uninstall() error {
 	if err := needRoot(); err != nil {
