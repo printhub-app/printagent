@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <style>
+    .body { fill: #0b2239; }
+    .pulse { stroke: #22b8e6; }
+    .paper { fill: #ffffff; stroke: #0b2239; }
+    @media (prefers-color-scheme: dark) {
+      .body { fill: #1a5fa3; }
+      .pulse { stroke: #7fdcff; }
+      .paper { stroke: #1a5fa3; }
+    }
+  </style>
+  <rect class="body" x="3" y="8" width="42" height="26" rx="7"/>
+  <path class="pulse" d="M8 21h9l3-6 4 11 3-7 2 2h11" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="paper" x="13" y="30" width="22" height="14" rx="2" stroke-width="3"/>
+</svg>

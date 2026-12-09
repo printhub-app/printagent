@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="PrintHub" width="72">
+
 # printagent
 
 A small, read-only SNMP agent that finds network printers, reads their counters, supply levels and
